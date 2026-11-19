@@ -15,6 +15,7 @@ import (
 	"math/big"
 	"os"
 	"path"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -1505,4 +1506,38 @@ func TestConfig_IsConjurCloud(t *testing.T) {
 			assert.Equal(t, testCase.expected, actual)
 		})
 	}
+}
+
+func TestConfig_IsEdge(t *testing.T) {
+	assert.False(t, (&Config{Environment: EnvironmentSaaS}).IsEdge())
+	assert.True(t, (&Config{Environment: EnvironmentSaaS, Edge: true}).IsEdge())
+}
+
+func TestConfig_EdgeMarker(t *testing.T) {
+	t.Run("is written to conjurrc only when set", func(t *testing.T) {
+		edge := Config{Account: "conjur", ApplianceURL: "https://edge.example.com/api", Environment: EnvironmentSaaS, Edge: true}
+		assert.Contains(t, string(edge.Conjurrc()), "edge: true")
+
+		tenant := Config{Account: "conjur", ApplianceURL: "https://t.secretsmgr.cyberark.cloud/api", Environment: EnvironmentSaaS}
+		assert.NotContains(t, string(tenant.Conjurrc()), "edge")
+	})
+
+	t.Run("is read from conjurrc", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), ".conjurrc")
+		require.NoError(t, os.WriteFile(path, []byte("account: conjur\nappliance_url: https://edge.example.com/api\nenvironment: saas\nedge: true\n"), 0600))
+
+		c := Config{}
+		require.NoError(t, c.mergeYAML(path))
+		assert.True(t, c.IsEdge())
+		assert.True(t, c.IsSaaS())
+	})
+
+	t.Run("a conjurrc without the key is not an Edge", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), ".conjurrc")
+		require.NoError(t, os.WriteFile(path, []byte("account: conjur\nappliance_url: https://t.secretsmgr.cyberark.cloud/api\nenvironment: saas\n"), 0600))
+
+		c := Config{}
+		require.NoError(t, c.mergeYAML(path))
+		assert.False(t, c.IsEdge())
+	})
 }

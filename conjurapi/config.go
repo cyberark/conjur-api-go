@@ -110,6 +110,11 @@ type Config struct {
 	// environment variable. Distinct from the legacy "version" key, which
 	// older CLIs use for the .conjurrc format and this field never reads.
 	ServerVersion string `yaml:"server_version,omitempty"`
+	// Edge marks the appliance URL as a Secrets Manager Edge. An Edge is
+	// configured with Environment=saas, so this flag is what tells it apart
+	// from a SaaS tenant. Persisted to .conjurrc as "edge: true"; not settable
+	// via environment variable.
+	Edge bool `yaml:"edge,omitempty"`
 }
 
 // SetKeychainNamespaceResolved controls whether Validate re-reads
@@ -424,6 +429,7 @@ func (c *Config) merge(o *Config) {
 	c.ClientCertKey = mergeValue(c.ClientCertKey, o.ClientCertKey)
 	c.CertHostID = mergeValue(c.CertHostID, o.CertHostID)
 	c.ServerVersion = mergeValue(c.ServerVersion, o.ServerVersion)
+	c.Edge = mergeValue(c.Edge, o.Edge)
 	// ClientCertProvider is a function and cannot use the generic mergeValue helper
 	// (functions are not comparable). Apply the override only when the incoming value
 	// is non-nil so that explicit nil does not clear a previously set provider.
@@ -848,6 +854,12 @@ func (c *Config) SetFinalTelemetryHeader() string {
 // IsSaaS returns true if the Environment is set to SaaS, false otherwise.
 func (c *Config) IsSaaS() bool {
 	return c.Environment == EnvironmentSaaS
+}
+
+// IsEdge returns true if the config targets a Secrets Manager Edge. An Edge
+// uses the SaaS environment, so IsSaaS is also true for it.
+func (c *Config) IsEdge() bool {
+	return c.Edge
 }
 
 // IsSelfHosted returns true if the Environment is set to Self-Hosted, false otherwise.
