@@ -670,10 +670,12 @@ func LoadConfig() (Config, error) {
 
 	fileApplianceURL := config.ApplianceURL
 	config.mergeEnv()
-	// A saved version belongs to the config file's appliance URL: preloading
-	// it against an env-overridden one would judge the wrong backend.
+	// A saved version and the Edge marker belong to the config file's appliance
+	// URL: preloading the version, or treating the target as an Edge, against an
+	// env-overridden URL would judge the wrong backend.
 	if config.ApplianceURL != fileApplianceURL {
 		config.ServerVersion = ""
+		config.Edge = false
 	}
 	resolveKeychainNamespace(&config, false)
 	config.keychainNamespaceResolved = true

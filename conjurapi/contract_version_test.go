@@ -390,6 +390,41 @@ func TestLoadConfig_ServerVersion(t *testing.T) {
 	})
 }
 
+func TestLoadConfig_EdgeMarker(t *testing.T) {
+	load := func(t *testing.T, env map[string]string) Config {
+		t.Helper()
+		e := ClearEnv()
+		t.Cleanup(e.RestoreEnv)
+
+		conjurrc := filepath.Join(t.TempDir(), ".conjurrc")
+		contents := "appliance_url: https://edge.example.com/api\naccount: conjur\nenvironment: saas\nedge: true\n"
+		require.NoError(t, os.WriteFile(conjurrc, []byte(contents), 0600))
+		t.Setenv("CONJURRC", conjurrc)
+		for k, v := range env {
+			t.Setenv(k, v)
+		}
+
+		config, err := LoadConfig()
+		require.NoError(t, err)
+		return config
+	}
+
+	t.Run("reads the marker", func(t *testing.T) {
+		config := load(t, nil)
+		assert.True(t, config.IsEdge())
+	})
+
+	t.Run("keeps the marker when the environment sets the same appliance URL", func(t *testing.T) {
+		config := load(t, map[string]string{"CONJUR_APPLIANCE_URL": "https://edge.example.com/api"})
+		assert.True(t, config.IsEdge())
+	})
+
+	t.Run("ignores the marker for an appliance URL set in the environment", func(t *testing.T) {
+		config := load(t, map[string]string{"CONJUR_APPLIANCE_URL": "https://tenant.secretsmgr.cyberark.cloud"})
+		assert.False(t, config.IsEdge())
+	})
+}
+
 // AddToConjurRc is a one-time default-backfill mechanism (see
 // Config.applyDefaults), append-only by design: it's never meant to update a
 // value that's rewritten repeatedly over a client's life, unlike the server
