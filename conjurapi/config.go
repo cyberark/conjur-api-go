@@ -110,10 +110,8 @@ type Config struct {
 	// environment variable. Distinct from the legacy "version" key, which
 	// older CLIs use for the .conjurrc format and this field never reads.
 	ServerVersion string `yaml:"server_version,omitempty"`
-	// Edge marks the appliance URL as a Secrets Manager Edge. An Edge is
-	// configured with Environment=saas, so this flag is what tells it apart
-	// from a SaaS tenant. Persisted to .conjurrc as "edge: true"; not settable
-	// via environment variable.
+	// Edge marks the appliance as a Secrets Manager Edge, which also has
+	// Environment=saas. Read from .conjurrc only; no environment variable.
 	Edge bool `yaml:"edge,omitempty"`
 }
 
@@ -670,9 +668,7 @@ func LoadConfig() (Config, error) {
 
 	fileApplianceURL := config.ApplianceURL
 	config.mergeEnv()
-	// A saved version and the Edge marker belong to the config file's appliance
-	// URL: preloading the version, or treating the target as an Edge, against an
-	// env-overridden URL would judge the wrong backend.
+	// The saved version and Edge marker describe the file's URL, not an env override.
 	if config.ApplianceURL != fileApplianceURL {
 		config.ServerVersion = ""
 		config.Edge = false
@@ -858,8 +854,7 @@ func (c *Config) IsSaaS() bool {
 	return c.Environment == EnvironmentSaaS
 }
 
-// IsEdge returns true if the config targets a Secrets Manager Edge. An Edge
-// uses the SaaS environment, so IsSaaS is also true for it.
+// IsEdge returns true if the config targets an Edge. IsSaaS is also true for it.
 func (c *Config) IsEdge() bool {
 	return c.Edge
 }
