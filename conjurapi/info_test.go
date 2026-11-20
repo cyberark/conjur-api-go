@@ -2,6 +2,7 @@ package conjurapi
 
 import (
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"regexp"
 	"testing"
@@ -168,6 +169,116 @@ func TestHasSelfHostedSurface(t *testing.T) {
 		hasSurface, confident := client.classifySelfHostedSurface()
 		assert.False(t, hasSurface)
 		assert.False(t, confident)
+	})
+}
+
+func TestProbeSelfHostedSurface(t *testing.T) {
+	t.Run("reports a self-hosted surface", func(t *testing.T) {
+		mockServer, mockClient, _ := createMockConjurClient(t)
+		defer mockServer.Close()
+
+		hasSurface, err := ProbeSelfHostedSurface(mockClient.GetConfig())
+		require.NoError(t, err)
+		assert.True(t, hasSurface)
+	})
+
+	t.Run("reports no surface for a server without the self-hosted endpoints", func(t *testing.T) {
+		originalMockEnterpriseInfo := mockEnterpriseInfo
+		originalMockRootResponse := mockRootResponse
+		mockEnterpriseInfo = ""
+		mockRootResponse = ""
+		t.Cleanup(func() {
+			mockEnterpriseInfo = originalMockEnterpriseInfo
+			mockRootResponse = originalMockRootResponse
+		})
+
+		mockServer, mockClient, _ := createMockConjurClient(t)
+		defer mockServer.Close()
+
+		hasSurface, err := ProbeSelfHostedSurface(mockClient.GetConfig())
+		require.NoError(t, err)
+		assert.False(t, hasSurface)
+	})
+
+	t.Run("reports no surface when nothing answers", func(t *testing.T) {
+		hasSurface, err := ProbeSelfHostedSurface(Config{
+			Account:      "conjur",
+			ApplianceURL: "http://127.0.0.1:1/api",
+			Environment:  EnvironmentSaaS,
+		})
+		require.NoError(t, err)
+		assert.False(t, hasSurface)
+	})
+
+	t.Run("returns an error for an unreadable certificate", func(t *testing.T) {
+		_, err := ProbeSelfHostedSurface(Config{
+			Account:      "conjur",
+			ApplianceURL: "https://127.0.0.1:1/api",
+			Environment:  EnvironmentSaaS,
+			SSLCertPath:  "/no/such/cert.pem",
+		})
+		require.Error(t, err)
+	})
+}
+
+func TestCheckEdgeHealth(t *testing.T) {
+	serve := func(t *testing.T, status int) (*httptest.Server, *[]string) {
+		t.Helper()
+		var paths []string
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			paths = append(paths, r.URL.Path)
+			if r.URL.Path == "/health" {
+				w.WriteHeader(status)
+				return
+			}
+			http.NotFound(w, r)
+		}))
+		t.Cleanup(srv.Close)
+		return srv, &paths
+	}
+	configFor := func(srv *httptest.Server, suffix string) Config {
+		return Config{Account: "conjur", ApplianceURL: srv.URL + suffix, Environment: EnvironmentSaaS}
+	}
+
+	t.Run("is ok when /health answers 200, requested at the host root", func(t *testing.T) {
+		srv, paths := serve(t, http.StatusOK)
+		ok, err := CheckEdgeHealth(configFor(srv, "/api"))
+		require.NoError(t, err)
+		assert.True(t, ok)
+		assert.Equal(t, []string{"/health"}, *paths, "must not request /api/health")
+	})
+
+	t.Run("ignores query strings and fragments in the appliance URL", func(t *testing.T) {
+		srv, paths := serve(t, http.StatusOK)
+		ok, err := CheckEdgeHealth(configFor(srv, "/api?x=1"))
+		require.NoError(t, err)
+		assert.True(t, ok)
+		assert.Equal(t, []string{"/health"}, *paths)
+	})
+
+	t.Run("is not ok when /health answers anything but 200", func(t *testing.T) {
+		for _, status := range []int{http.StatusNotFound, http.StatusServiceUnavailable, http.StatusNoContent} {
+			srv, _ := serve(t, status)
+			ok, err := CheckEdgeHealth(configFor(srv, "/api"))
+			require.NoError(t, err)
+			assert.False(t, ok, "status %d", status)
+		}
+	})
+
+	t.Run("is not ok when nothing answers", func(t *testing.T) {
+		ok, err := CheckEdgeHealth(Config{Account: "conjur", ApplianceURL: "http://127.0.0.1:1/api", Environment: EnvironmentSaaS})
+		require.NoError(t, err)
+		assert.False(t, ok)
+	})
+
+	t.Run("returns an error for an unreadable certificate", func(t *testing.T) {
+		_, err := CheckEdgeHealth(Config{
+			Account:      "conjur",
+			ApplianceURL: "https://127.0.0.1:1/api",
+			Environment:  EnvironmentSaaS,
+			SSLCertPath:  "/no/such/cert.pem",
+		})
+		require.Error(t, err)
 	})
 }
 

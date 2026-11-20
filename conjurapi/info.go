@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strings"
 
@@ -40,6 +41,47 @@ type EnterpriseInfoService struct {
 func (c *Client) HasSelfHostedSurface() bool {
 	hasSurface, _ := c.classifySelfHostedSurface()
 	return hasSurface
+}
+
+// ProbeSelfHostedSurface reports whether the appliance exposes the Self-Hosted
+// endpoints, using the short probe timeout. An appliance that does not answer
+// reports no surface.
+func ProbeSelfHostedSurface(config Config) (hasSurface bool, err error) {
+	httpClient, err := createProbeHttpClient(config)
+	if err != nil {
+		return false, err
+	}
+	client := &Client{config: config, httpClient: httpClient}
+	return client.HasSelfHostedSurface(), nil
+}
+
+// CheckEdgeHealth reports whether the appliance answers 200 on /health at the
+// host root, which an Edge serves itself. No credentials are sent, and the short
+// probe timeout is used. err is non-nil only if the request or TLS settings are invalid.
+func CheckEdgeHealth(config Config) (ok bool, err error) {
+	healthURL, err := url.Parse(config.BaseURL())
+	if err != nil {
+		return false, err
+	}
+	healthURL.Path = "/health"
+	healthURL.RawPath = ""
+	healthURL.RawQuery = ""
+	healthURL.Fragment = ""
+
+	httpClient, err := createProbeHttpClient(config)
+	if err != nil {
+		return false, err
+	}
+	req, err := http.NewRequest(http.MethodGet, healthURL.String(), nil)
+	if err != nil {
+		return false, err
+	}
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		return false, nil
+	}
+	defer resp.Body.Close()
+	return resp.StatusCode == http.StatusOK, nil
 }
 
 // classifySelfHostedSurface probes '/info' and the root endpoint to detect a
