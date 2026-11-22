@@ -167,3 +167,42 @@ func TestClientV2_ListAuthenticators_IgnoresPagingOnSaaS(t *testing.T) {
 	assert.Subset(t, ids(page), created)
 	assert.Equal(t, len(page.Authenticators), page.Count)
 }
+
+// TestClientV2_ReplaceAuthenticator covers ReplaceAuthenticator, which clears
+// what it doesn't send, DeleteAuthenticatorAnnotation and the list filter.
+func TestClientV2_ReplaceAuthenticator(t *testing.T) {
+	conjur, names := newTestAuthenticators(t, 1)
+	name := names[0]
+
+	t.Run("Replaces data and annotations", func(t *testing.T) {
+		replaced, err := conjur.V2().ReplaceAuthenticator("jwt", name, AuthenticatorReplacement{
+			Data: map[string]interface{}{
+				"jwks_uri": "https://token.actions.githubusercontent.com/.well-known/jwks",
+				"identity": map[string]interface{}{"token_app_property": "sub"},
+			},
+			Annotations: map[string]string{"replaced": "yes"},
+		})
+		require.NoError(t, err)
+		assert.Equal(t, map[string]string{"replaced": "yes"}, replaced.Annotations, "PUT must drop the annotations it didn't send")
+		assert.NotContains(t, replaced.Data, "issuer", "PUT must drop the data keys it didn't send")
+	})
+
+	t.Run("Deletes one annotation", func(t *testing.T) {
+		require.NoError(t, conjur.V2().DeleteAuthenticatorAnnotation("jwt", name, "replaced"))
+		got, err := conjur.V2().GetAuthenticator("jwt", name)
+		require.NoError(t, err)
+		assert.NotContains(t, got.Annotations, "replaced")
+
+		err = conjur.V2().DeleteAuthenticatorAnnotation("jwt", name, "replaced")
+		var conjurErr *response.ConjurError
+		require.ErrorAs(t, err, &conjurErr)
+		assert.Equal(t, http.StatusNotFound, conjurErr.Code)
+	})
+
+	t.Run("Lists with a filter", func(t *testing.T) {
+		list, err := conjur.V2().ListAuthenticators(&AuthenticatorFilter{Filter: "name contains " + name})
+		require.NoError(t, err)
+		require.Len(t, list.Authenticators, 1)
+		assert.Equal(t, name, list.Authenticators[0].Name)
+	})
+}

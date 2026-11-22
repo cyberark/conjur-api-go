@@ -21,39 +21,40 @@ type safeSecretRequestBuilder struct {
 	fixedSafeType   string
 	takesSecretName bool
 	contentType     string
+	accept          string // the Accept header; v2APIHeader if empty
 	build           func(safeType, safeName, secretName string) (*http.Request, error)
 }
 
 func safeSecretRequestBuilders(c *ClientV2) []safeSecretRequestBuilder {
 	return []safeSecretRequestBuilder{
-		{"CreateManagedSafeSecretRequest", "managed", false, "application/json", func(_, safeName, _ string) (*http.Request, error) {
+		{"CreateManagedSafeSecretRequest", "managed", false, "application/json", "", func(_, safeName, _ string) (*http.Request, error) {
 			return c.CreateManagedSecretRequest(safeName, ManagedSecretCreate{Name: "my-secret", Value: "v"})
 		}},
-		{"CreateDynamicSafeSecretRequest", "dynamic", false, "application/json", func(_, safeName, _ string) (*http.Request, error) {
+		{"CreateDynamicSafeSecretRequest", "dynamic", false, "application/json", "", func(_, safeName, _ string) (*http.Request, error) {
 			return c.CreateDynamicSecretRequest(safeName, DynamicSecretCreate{Name: "my-secret", Issuer: "issuer", Method: "assume-role"})
 		}},
-		{"ListSafeSecretsRequest", "", false, "", func(safeType, safeName, _ string) (*http.Request, error) {
+		{"ListSafeSecretsRequest", "", false, "", "", func(safeType, safeName, _ string) (*http.Request, error) {
 			return c.ListSecretsRequest(safeType, safeName, ListSafeSecretParams{})
 		}},
-		{"GetSafeSecretMetadataRequest", "", true, "", func(safeType, safeName, secretName string) (*http.Request, error) {
+		{"GetSafeSecretMetadataRequest", "", true, "", "", func(safeType, safeName, secretName string) (*http.Request, error) {
 			return c.GetSecretMetadataRequest(safeType, safeName, secretName)
 		}},
-		{"GetSafeSecretValueRequest", "", true, "", func(safeType, safeName, secretName string) (*http.Request, error) {
+		{"GetSafeSecretValueRequest", "", true, "", v2APIHeaderBeta, func(safeType, safeName, secretName string) (*http.Request, error) {
 			return c.GetSecretValueRequest(safeType, safeName, secretName, 0)
 		}},
-		{"SetManagedSafeSecretValueRequest", "managed", true, "application/octet-stream", func(_, safeName, secretName string) (*http.Request, error) {
+		{"SetManagedSafeSecretValueRequest", "managed", true, "application/octet-stream", "", func(_, safeName, secretName string) (*http.Request, error) {
 			return c.SetManagedSecretValueRequest(safeName, secretName, []byte("v"), "application/octet-stream")
 		}},
-		{"UpdateManagedSafeSecretRequest/partial", "managed", true, "application/json", func(_, safeName, secretName string) (*http.Request, error) {
+		{"UpdateManagedSafeSecretRequest/partial", "managed", true, "application/json", "", func(_, safeName, secretName string) (*http.Request, error) {
 			return c.UpdateManagedSecretRequest(safeName, secretName, ManagedSecretUpdate{Value: "v"}, true)
 		}},
-		{"UpdateManagedSafeSecretRequest/full", "managed", true, "application/json", func(_, safeName, secretName string) (*http.Request, error) {
+		{"UpdateManagedSafeSecretRequest/full", "managed", true, "application/json", "", func(_, safeName, secretName string) (*http.Request, error) {
 			return c.UpdateManagedSecretRequest(safeName, secretName, ManagedSecretUpdate{Value: "v"}, false)
 		}},
-		{"UpdateDynamicSafeSecretRequest", "dynamic", true, "application/json", func(_, safeName, secretName string) (*http.Request, error) {
+		{"UpdateDynamicSafeSecretRequest", "dynamic", true, "application/json", "", func(_, safeName, secretName string) (*http.Request, error) {
 			return c.UpdateDynamicSecretRequest(safeName, secretName, DynamicSecretUpdate{Issuer: "issuer", Method: "assume-role"}, false)
 		}},
-		{"DeleteSafeSecretRequest", "", true, "", func(safeType, safeName, secretName string) (*http.Request, error) {
+		{"DeleteSafeSecretRequest", "", true, "", "", func(safeType, safeName, secretName string) (*http.Request, error) {
 			return c.DeleteSafeSecretRequest(safeType, safeName, secretName)
 		}},
 	}
@@ -158,7 +159,11 @@ func TestSafeSecretRequests_Headers(t *testing.T) {
 			req, err := b.build("managed", testSafeName, "my-secret")
 			require.NoError(t, err)
 
-			assert.Equal(t, v2APIHeaderBeta, req.Header.Get(v2APIOutgoingHeaderID))
+			wantAccept := b.accept
+			if wantAccept == "" {
+				wantAccept = v2APIHeader
+			}
+			assert.Equal(t, wantAccept, req.Header.Get(v2APIOutgoingHeaderID))
 			if b.contentType != "" {
 				assert.Equal(t, b.contentType, req.Header.Get("Content-Type"))
 				assert.NotNil(t, req.Body)
@@ -186,18 +191,16 @@ func TestClientV2_CreateManagedSafeSecretRequest(t *testing.T) {
 	_, err = c.CreateManagedSecretRequest(testSafeName, ManagedSecretCreate{})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "must specify secret name")
-	assert.Contains(t, err.Error(), "must specify secret value")
 
 	_, err = c.CreateManagedSecretRequest(testSafeName, ManagedSecretCreate{Value: "s3cr3t"})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "must specify secret name")
-	assert.NotContains(t, err.Error(), "must specify secret value")
 
-	_, err = c.CreateManagedSecretRequest(testSafeName, ManagedSecretCreate{Name: "my-secret"})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "must specify secret value")
-	assert.NotContains(t, err.Error(), "must specify secret name")
-	assert.NotContains(t, err.Error(), "secret value must be valid UTF-8")
+	// The value is optional; without one it isn't sent, and the secret has no
+	// version until a value is set.
+	req, err = c.CreateManagedSecretRequest(testSafeName, ManagedSecretCreate{Name: "my-secret"})
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"name":"my-secret"}`, readSafeSecretRequestBody(t, req))
 
 	req, err = c.CreateManagedSecretRequest(testSafeName, ManagedSecretCreate{Name: "my-secret", Value: "a\xffb"})
 	assert.ErrorContains(t, err, "secret value must be valid UTF-8")
@@ -395,7 +398,7 @@ func TestClientV2_SetManagedSafeSecretValueRequest(t *testing.T) {
 			assert.Equal(t, http.MethodPut, req.Method)
 			assert.Equal(t, safeSecretTestBaseURL+"/safes/managed/my-safe/secrets/my-secret/value", req.URL.String())
 			assert.Equal(t, tc.mimeType, req.Header.Get("Content-Type"))
-			assert.Equal(t, v2APIHeaderBeta, req.Header.Get(v2APIOutgoingHeaderID))
+			assert.Equal(t, v2APIHeader, req.Header.Get(v2APIOutgoingHeaderID))
 			require.NotNil(t, req.Body)
 			body, err := io.ReadAll(req.Body)
 			require.NoError(t, err)
@@ -698,7 +701,7 @@ func TestSafeSecretWrappers_TypedResponses(t *testing.T) {
 			assert.Equal(t, tc.wantMethod, captured.method)
 			assert.Equal(t, tc.wantPath, captured.path)
 			assert.Equal(t, tc.wantQuery, captured.rawQuery)
-			assert.Equal(t, v2APIHeaderBeta, captured.accept)
+			assert.Equal(t, v2APIHeader, captured.accept)
 			if tc.wantBody == "" {
 				assert.Empty(t, captured.body)
 			} else {
@@ -773,7 +776,7 @@ func TestSafeSecretSetValue_SendsRawBytes(t *testing.T) {
 			assert.Equal(t, http.MethodPut, captured.method)
 			assert.Equal(t, "/safes/managed/test_safe/secrets/aws-secret-access-key/value", captured.path)
 			assert.Empty(t, captured.rawQuery)
-			assert.Equal(t, v2APIHeaderBeta, captured.accept)
+			assert.Equal(t, v2APIHeader, captured.accept)
 			assert.Equal(t, tc.mimeType, captured.contentType)
 			assert.Equal(t, tc.value, []byte(captured.body))
 		})
@@ -807,7 +810,7 @@ func TestSafeSecretDelete_NoContent(t *testing.T) {
 	assert.Equal(t, http.MethodDelete, captured.method)
 	assert.Equal(t, "/safes/managed/test_safe/secrets/aws-secret-access-key", captured.path)
 	assert.Empty(t, captured.rawQuery)
-	assert.Equal(t, v2APIHeaderBeta, captured.accept)
+	assert.Equal(t, v2APIHeader, captured.accept)
 	assert.Empty(t, captured.body)
 }
 

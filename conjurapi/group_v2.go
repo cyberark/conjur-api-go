@@ -32,10 +32,15 @@ type GroupsResponse struct {
 	Count int `json:"count"`
 }
 
-// GroupFilter carries pagination parameters, following the BranchFilter pattern.
+// GroupFilter carries pagination and filter parameters, following the
+// BranchFilter pattern. Filter is the server's filter expression, for example
+// "name contains admins"; ReadGroups takes name and branch, ListGroupMembers
+// name and kind. Clauses are combined with "and" only; the server refuses "or"
+// and parentheses.
 type GroupFilter struct {
 	Limit  int
 	Offset int
+	Filter string
 }
 
 // GroupMembersResponse is the paginated list of a group's members.
@@ -53,6 +58,14 @@ func (g Group) identifier() string {
 		return g.Name
 	}
 	return g.Branch + "/" + g.Name
+}
+
+// query returns the list query for f; a nil filter asks for the default page.
+func (f *GroupFilter) query() url.Values {
+	if f == nil {
+		return v2ListQuery(0, 0, "")
+	}
+	return v2ListQuery(f.Limit, f.Offset, f.Filter)
 }
 
 func (g Group) Validate() error {
@@ -111,6 +124,19 @@ func (c *ClientV2) ReadGroups(filter *GroupFilter) (GroupsResponse, error) {
 // identifier (Branch/Name) and group.Annotations are used.
 func (c *ClientV2) UpdateGroup(group Group) (*Group, error) {
 	req, err := c.UpdateGroupRequest(group.identifier(), group.Annotations)
+	if err != nil {
+		return nil, err
+	}
+
+	return c.groupResponse(req)
+}
+
+// ReplaceGroup replaces a group's annotations (PUT) and returns the updated
+// group. Since it's a replacement, the existing annotations are overwritten by
+// group.Annotations; nil or empty removes them all. Members and permissions on
+// the group are kept.
+func (c *ClientV2) ReplaceGroup(group Group) (*Group, error) {
+	req, err := c.ReplaceGroupRequest(group.identifier(), group.Annotations)
 	if err != nil {
 		return nil, err
 	}
@@ -178,7 +204,7 @@ func (c *ClientV2) CreateGroupRequest(group Group) (*http.Request, error) {
 		Annotations: group.Annotations,
 	}
 
-	return newV2JSONRequest(http.MethodPost, c.groupsURL(), payload, v2APIHeaderBeta)
+	return newV2JSONRequest(http.MethodPost, c.groupsURL(), payload, v2APIHeader)
 }
 
 func (c *ClientV2) ReadGroupRequest(identifier string) (*http.Request, error) {
@@ -191,27 +217,11 @@ func (c *ClientV2) ReadGroupRequest(identifier string) (*http.Request, error) {
 		return nil, err
 	}
 
-	return newV2Request(http.MethodGet, groupURL, v2APIHeaderBeta)
+	return newV2Request(http.MethodGet, groupURL, v2APIHeader)
 }
 
 func (c *ClientV2) ReadGroupsRequest(filter *GroupFilter) (*http.Request, error) {
-	baseURL := c.groupsURL()
-	query := url.Values{}
-	if filter != nil {
-		if filter.Limit > 0 {
-			query.Add("limit", fmt.Sprintf("%d", filter.Limit))
-		}
-		if filter.Offset > 0 {
-			query.Add("offset", fmt.Sprintf("%d", filter.Offset))
-		}
-	}
-
-	requestURL := baseURL
-	if encoded := query.Encode(); encoded != "" {
-		requestURL = fmt.Sprintf("%s?%s", baseURL, encoded)
-	}
-
-	return newV2Request(http.MethodGet, requestURL, v2APIHeaderBeta)
+	return newV2Request(http.MethodGet, withQuery(c.groupsURL(), filter.query()), v2APIHeader)
 }
 
 func (c *ClientV2) UpdateGroupRequest(identifier string, annotations map[string]string) (*http.Request, error) {
@@ -226,15 +236,37 @@ func (c *ClientV2) UpdateGroupRequest(identifier string, annotations map[string]
 
 	// The group update endpoint permits only annotations, and it MERGES them:
 	// keys in the payload are added/overwritten, keys not present are left
-	// untouched. Sending an empty map is a no-op server-side, not a "clear all" —
-	// this route has no whole-map replacement (verified against the live tenant).
-	// Remove a single annotation via DeleteGroupAnnotation instead. `omitempty`
-	// keeps a nil map from serializing as `"annotations":null`.
+	// untouched. Sending an empty map is a no-op server-side, not a "clear all".
+	// Use ReplaceGroupRequest (PUT) to replace the whole map, or
+	// DeleteGroupAnnotation to remove one key. `omitempty` keeps a nil map from
+	// serializing as `"annotations":null`.
 	payload := struct {
 		Annotations map[string]string `json:"annotations,omitempty"`
 	}{Annotations: annotations}
 
-	return newV2JSONRequest(http.MethodPatch, groupURL, payload, v2APIHeaderBeta)
+	return newV2JSONRequest(http.MethodPatch, groupURL, payload, v2APIHeader)
+}
+
+// ReplaceGroupRequest builds the group PUT request. Its annotations replace the
+// group's: a nil map is sent as {} so the request always says what to keep.
+func (c *ClientV2) ReplaceGroupRequest(identifier string, annotations map[string]string) (*http.Request, error) {
+	if identifier == "" {
+		return nil, fmt.Errorf("Must specify an identifier")
+	}
+
+	groupURL, err := c.groupURL(identifier)
+	if err != nil {
+		return nil, err
+	}
+
+	if annotations == nil {
+		annotations = map[string]string{}
+	}
+	payload := struct {
+		Annotations map[string]string `json:"annotations"`
+	}{Annotations: annotations}
+
+	return newV2JSONRequest(http.MethodPut, groupURL, payload, v2APIHeader)
 }
 
 func (c *ClientV2) DeleteGroupRequest(identifier string) (*http.Request, error) {
@@ -247,7 +279,7 @@ func (c *ClientV2) DeleteGroupRequest(identifier string) (*http.Request, error) 
 		return nil, err
 	}
 
-	return newV2Request(http.MethodDelete, groupURL, v2APIHeaderBeta)
+	return newV2Request(http.MethodDelete, groupURL, v2APIHeader)
 }
 
 func (c *ClientV2) DeleteGroupAnnotationRequest(identifier, key string) (*http.Request, error) {
@@ -263,7 +295,7 @@ func (c *ClientV2) DeleteGroupAnnotationRequest(identifier, key string) (*http.R
 		return nil, err
 	}
 
-	return newV2Request(http.MethodDelete, annotationURL, v2APIHeaderBeta)
+	return newV2Request(http.MethodDelete, annotationURL, v2APIHeader)
 }
 
 func (c *ClientV2) ListGroupMembersRequest(groupID string, filter *GroupFilter) (*http.Request, error) {
@@ -275,22 +307,8 @@ func (c *ClientV2) ListGroupMembersRequest(groupID string, filter *GroupFilter) 
 	if err != nil {
 		return nil, err
 	}
-	query := url.Values{}
-	if filter != nil {
-		if filter.Limit > 0 {
-			query.Add("limit", fmt.Sprintf("%d", filter.Limit))
-		}
-		if filter.Offset > 0 {
-			query.Add("offset", fmt.Sprintf("%d", filter.Offset))
-		}
-	}
 
-	requestURL := baseURL
-	if encoded := query.Encode(); encoded != "" {
-		requestURL = fmt.Sprintf("%s?%s", baseURL, encoded)
-	}
-
-	return newV2Request(http.MethodGet, requestURL, v2APIHeaderBeta)
+	return newV2Request(http.MethodGet, withQuery(baseURL, filter.query()), v2APIHeader)
 }
 
 // escapeGroupIdentifier percent-escapes each slash-separated segment of a

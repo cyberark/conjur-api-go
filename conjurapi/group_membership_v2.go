@@ -45,7 +45,7 @@ func (c *ClientV2) AddGroupMemberRequest(groupID string, member GroupMember) (*h
 		return nil, err
 	}
 
-	req, err := newV2JSONRequest(http.MethodPost, membershipURL, member, v2APIHeaderBeta)
+	req, err := newV2JSONRequest(http.MethodPost, membershipURL, member, v2APIHeader)
 	if err != nil {
 		return nil, fmt.Errorf("Failed to create add group member request: %w", err)
 	}
@@ -67,7 +67,7 @@ func (c *ClientV2) RemoveGroupMemberRequest(groupID string, member GroupMember) 
 		return nil, err
 	}
 
-	req, err := newV2Request(http.MethodDelete, membershipURL, v2APIHeaderBeta)
+	req, err := newV2Request(http.MethodDelete, membershipURL, v2APIHeader)
 	if err != nil {
 		return nil, fmt.Errorf("Failed to create remove group member request: %v", err)
 	}
@@ -75,16 +75,13 @@ func (c *ClientV2) RemoveGroupMemberRequest(groupID string, member GroupMember) 
 	return req, nil
 }
 
+// Validate requires an ID and a Kind. Which kinds a group takes is left to the
+// server: SaaS accepts user, workload, group, swa and cp, plus host as an alias
+// for workload, and lists members back as workload. Self-Hosted takes host.
 func (member GroupMember) Validate() error {
 	var errs []error
 	if member.ID == "" || member.Kind == "" {
 		errs = append(errs, fmt.Errorf("Must specify a Member"))
-	}
-
-	switch member.Kind {
-	case "user", "host", "group":
-	default:
-		errs = append(errs, fmt.Errorf("Invalid member kind: %v", member.Kind))
 	}
 
 	if len(errs) > 0 {

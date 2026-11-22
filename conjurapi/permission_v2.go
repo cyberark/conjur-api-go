@@ -164,7 +164,7 @@ func (c *ClientV2) GrantPermissionRequest(target PermissionTarget, grant Permiss
 		return nil, err
 	}
 	req.Header.Add("Content-Type", "application/json")
-	req.Header.Add(v2APIOutgoingHeaderID, v2APIHeaderBeta)
+	req.Header.Add(v2APIOutgoingHeaderID, v2APIHeader)
 	return req, nil
 }
 
@@ -195,7 +195,7 @@ func (c *ClientV2) UpdatePermissionRequest(target PermissionTarget, grant Permis
 		return nil, err
 	}
 	req.Header.Add("Content-Type", "application/json")
-	req.Header.Add(v2APIOutgoingHeaderID, v2APIHeaderBeta)
+	req.Header.Add(v2APIOutgoingHeaderID, v2APIHeader)
 	return req, nil
 }
 
@@ -209,7 +209,7 @@ func (c *ClientV2) RevokePermissionRequest(target PermissionTarget, subject Subj
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Add(v2APIOutgoingHeaderID, v2APIHeaderBeta)
+	req.Header.Add(v2APIOutgoingHeaderID, v2APIHeader)
 	return req, nil
 }
 
@@ -219,26 +219,20 @@ func (c *ClientV2) ListPermissionsRequest(target PermissionTarget, filter *Permi
 		return nil, err
 	}
 
-	query := url.Values{}
-	if filter != nil {
-		if filter.Limit > 0 {
-			query.Add("limit", fmt.Sprintf("%d", filter.Limit))
-		}
-		if filter.Offset > 0 {
-			query.Add("offset", fmt.Sprintf("%d", filter.Offset))
-		}
-	}
-	requestURL := base
-	if encoded := query.Encode(); encoded != "" {
-		requestURL = fmt.Sprintf("%s?%s", base, encoded)
-	}
-
-	req, err := http.NewRequest(http.MethodGet, requestURL, nil)
+	req, err := http.NewRequest(http.MethodGet, withQuery(base, filter.query()), nil)
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Add(v2APIOutgoingHeaderID, v2APIHeaderBeta)
+	req.Header.Add(v2APIOutgoingHeaderID, v2APIHeader)
 	return req, nil
+}
+
+// query returns the list query for f; a nil filter asks for the default page.
+func (f *PermissionFilter) query() url.Values {
+	if f == nil {
+		return v2ListQuery(0, 0, "")
+	}
+	return v2ListQuery(f.Limit, f.Offset, "")
 }
 
 // validateGrant checks that the grant carries what the request needs. The

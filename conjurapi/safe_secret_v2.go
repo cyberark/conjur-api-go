@@ -40,9 +40,12 @@ type ManagedSecretList struct {
 	Count   int             `json:"count"`
 }
 
+// ManagedSecretCreate is the body of CreateManagedSecret. Value is optional: a
+// secret created without one has no version until SetManagedSecretValue gives
+// it one.
 type ManagedSecretCreate struct {
 	Name        string            `json:"name"`
-	Value       string            `json:"value"`
+	Value       string            `json:"value,omitempty"`
 	MimeType    string            `json:"mime_type,omitempty"`
 	Annotations map[string]string `json:"annotations,omitempty"`
 }
@@ -51,9 +54,6 @@ func (m ManagedSecretCreate) Validate() error {
 	var errs []error
 	if m.Name == "" {
 		errs = append(errs, fmt.Errorf("must specify secret name"))
-	}
-	if m.Value == "" {
-		errs = append(errs, fmt.Errorf("must specify secret value"))
 	}
 	if m.Value != "" && !utf8.ValidString(m.Value) {
 		errs = append(errs, fmt.Errorf("secret value must be valid UTF-8"))
@@ -186,7 +186,7 @@ func (c *ClientV2) CreateManagedSecretRequest(safeName string, create ManagedSec
 		return nil, err
 	}
 
-	return newV2JSONRequest(http.MethodPost, secretsURL.String(), create, v2APIHeaderBeta)
+	return newV2JSONRequest(http.MethodPost, secretsURL.String(), create, v2APIHeader)
 }
 
 // CreateDynamicSecret sends a request to create a secret in a dynamic safe.
@@ -210,7 +210,7 @@ func (c *ClientV2) CreateDynamicSecretRequest(safeName string, create DynamicSec
 		return nil, err
 	}
 
-	return newV2JSONRequest(http.MethodPost, secretsURL.String(), create, v2APIHeaderBeta)
+	return newV2JSONRequest(http.MethodPost, secretsURL.String(), create, v2APIHeader)
 }
 
 // ListManagedSecrets sends a request to retrieve a list of secrets in a managed safe. params can be used to control the pagination in the response.
@@ -239,19 +239,9 @@ func (c *ClientV2) ListSecretsRequest(safeType, safeName string, params ListSafe
 	if err != nil {
 		return nil, err
 	}
-	query := url.Values{}
-	if params.Limit > 0 {
-		query.Add("limit", strconv.Itoa(params.Limit))
-	}
-	if params.Offset > 0 {
-		query.Add("offset", strconv.Itoa(params.Offset))
-	}
-	if params.Filter != "" {
-		query.Add("filter", params.Filter)
-	}
-	requestURL.RawQuery = query.Encode()
+	requestURL.RawQuery = v2ListQuery(params.Limit, params.Offset, params.Filter).Encode()
 
-	return newV2Request(http.MethodGet, requestURL.String(), v2APIHeaderBeta)
+	return newV2Request(http.MethodGet, requestURL.String(), v2APIHeader)
 }
 
 // GetManagedSecretMetadata sends a request to retrieve the metadata of a secret in a managed safe.
@@ -281,7 +271,7 @@ func (c *ClientV2) GetSecretMetadataRequest(safeType, safeName, secretName strin
 		return nil, err
 	}
 
-	return newV2Request(http.MethodGet, secretURL.String(), v2APIHeaderBeta)
+	return newV2Request(http.MethodGet, secretURL.String(), v2APIHeader)
 }
 
 // GetManagedSecretValue sends a request to retrieve the value of a secret in a managed safe. The value is returned as a []byte and the MIME type is taken from the response Content-Type.
@@ -329,6 +319,7 @@ func (c *ClientV2) GetSecretValueRequest(safeType, safeName, secretName string, 
 	}
 	requestURL.RawQuery = query.Encode()
 
+	// SaaS takes only the beta header on this route.
 	return newV2Request(http.MethodGet, requestURL.String(), v2APIHeaderBeta)
 }
 
@@ -363,7 +354,7 @@ func (c *ClientV2) SetManagedSecretValueRequest(safeName, secretName string, val
 		return nil, err
 	}
 
-	return newV2RawRequest(http.MethodPut, valueURL.String(), value, mimeType, v2APIHeaderBeta)
+	return newV2RawRequest(http.MethodPut, valueURL.String(), value, mimeType, v2APIHeader)
 }
 
 // PatchManagedSecret sends a request to partially update metadata and/or the value of a secret in a managed safe.
@@ -436,7 +427,7 @@ func (c *ClientV2) UpdateManagedSecretRequest(safeName, secretName string, updat
 		method = http.MethodPatch
 	}
 
-	return newV2JSONRequest(method, secretURL.String(), update, v2APIHeaderBeta)
+	return newV2JSONRequest(method, secretURL.String(), update, v2APIHeader)
 }
 
 // UpdateDynamicSecretRequest builds an HTTP PATCH or PUT request, depending on whether the update is partial (PATCH) or full (PUT)
@@ -458,7 +449,7 @@ func (c *ClientV2) UpdateDynamicSecretRequest(safeName, secretName string, updat
 		method = http.MethodPatch
 	}
 
-	return newV2JSONRequest(method, secretURL.String(), update, v2APIHeaderBeta)
+	return newV2JSONRequest(method, secretURL.String(), update, v2APIHeader)
 }
 
 // DeleteSecret sends a request to delete a secret from a safe. nil is returned on success.
@@ -483,7 +474,7 @@ func (c *ClientV2) DeleteSafeSecretRequest(safeType, safeName, secretName string
 		return nil, err
 	}
 
-	return newV2Request(http.MethodDelete, secretURL.String(), v2APIHeaderBeta)
+	return newV2Request(http.MethodDelete, secretURL.String(), v2APIHeader)
 }
 
 // secretsURL normalizes and builds a /safes/{safe_type}/{safe_name}/secrets route.

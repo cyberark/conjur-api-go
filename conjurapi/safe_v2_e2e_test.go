@@ -1,7 +1,6 @@
 package conjurapi
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -105,7 +104,7 @@ func safeSubURL(t *testing.T, conjur *ClientV2, safe Safe, parts ...string) stri
 func createSafeScopedSecret(t *testing.T, conjur *ClientV2, safe Safe, secret, value string) {
 	t.Helper()
 	req, err := newV2JSONRequest(http.MethodPost, safeSubURL(t, conjur, safe, "secrets"),
-		map[string]string{"name": secret, "value": value}, v2APIHeaderBeta)
+		map[string]string{"name": secret, "value": value}, v2APIHeader)
 	require.NoError(t, err)
 	_, err = submitAndReadData(conjur, req)
 	require.NoError(t, err, "create the secret %s in the safe %s/%s", secret, safe.Type, safe.Name)
@@ -114,7 +113,7 @@ func createSafeScopedSecret(t *testing.T, conjur *ClientV2, safe Safe, secret, v
 func grantSafePermission(t *testing.T, conjur *ClientV2, safe Safe, subject Subject, privileges []string) {
 	t.Helper()
 	req, err := newV2JSONRequest(http.MethodPost, safeSubURL(t, conjur, safe, "permissions"),
-		Permission{Subject: subject, Privileges: privileges}, v2APIHeaderBeta)
+		Permission{Subject: subject, Privileges: privileges}, v2APIHeader)
 	require.NoError(t, err)
 	_, err = submitAndReadData(conjur, req)
 	require.NoError(t, err, "grant %s on the safe %s/%s", subject.Id, safe.Type, safe.Name)
@@ -122,33 +121,18 @@ func grantSafePermission(t *testing.T, conjur *ClientV2, safe Safe, subject Subj
 
 func revokeSafePermission(t *testing.T, conjur *ClientV2, safe Safe, subject Subject) {
 	t.Helper()
-	req, err := newV2Request(http.MethodDelete, safeSubURL(t, conjur, safe, "permissions", subject.Kind, subject.Id), v2APIHeaderBeta)
+	req, err := newV2Request(http.MethodDelete, safeSubURL(t, conjur, safe, "permissions", subject.Kind, subject.Id), v2APIHeader)
 	require.NoError(t, err)
 	require.NoError(t, submitAndEmpty(conjur, req), "revoke %s on the safe %s/%s", subject.Id, safe.Type, safe.Name)
 }
 
 func listSafePermissions(t *testing.T, conjur *ClientV2, safe Safe) *PermissionResponse {
 	t.Helper()
-	req, err := newV2Request(http.MethodGet, safeSubURL(t, conjur, safe, "permissions"), v2APIHeaderBeta)
+	req, err := newV2Request(http.MethodGet, safeSubURL(t, conjur, safe, "permissions"), v2APIHeader)
 	require.NoError(t, err)
 	list, err := submitAndUnmarshal[PermissionResponse](conjur, req)
 	require.NoError(t, err, "list the permissions on the safe %s/%s", safe.Type, safe.Name)
 	return list
-}
-
-// workloadAPIKey returns the API key from a CreateWorkload response.
-func workloadAPIKey(body []byte) (string, bool) {
-	var workload Workload
-	if json.Unmarshal(body, &workload) != nil {
-		return "", false
-	}
-	for _, descriptor := range workload.AuthnDescriptors {
-		if descriptor.Type == "api_key" {
-			key, ok := descriptor.Data["value"].(string)
-			return key, ok && key != ""
-		}
-	}
-	return "", false
 }
 
 func TestClientV2_Safes_CRUD(t *testing.T) {
@@ -512,11 +496,7 @@ func TestClientV2_Safes_ConsumerAccess(t *testing.T) {
 	require.NoError(t, err, "create the group readers")
 	readers := branch + "/readers"
 
-	created, err := conjur.CreateWorkload(Workload{Branch: branch, Name: "wl-reader", AuthnDescriptors: []AuthnDescriptor{{Type: "api_key"}}})
-	require.NoError(t, err, "create the workload wl-reader")
-	// The response holds the API key, so it never goes into a message.
-	apiKey, ok := workloadAPIKey(created)
-	require.True(t, ok, "the workload has an API key")
+	apiKey := createTestWorkloadWithAPIKey(t, conjur, Workload{Branch: branch, Name: "wl-reader"})
 
 	// GroupMember has no workload kind; the service takes host for one.
 	member := GroupMember{ID: branch + "/wl-reader", Kind: "host"}

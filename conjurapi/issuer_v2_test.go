@@ -29,7 +29,7 @@ func TestClientV2_CertificateIssueRequest(t *testing.T) {
 	request, err := client.V2().CertificateIssueRequest(issuerName, issue)
 	require.NoError(t, err)
 
-	assert.Equal(t, request.Header.Get(v2APIOutgoingHeaderID), v2APIHeaderBeta)
+	assert.Equal(t, request.Header.Get(v2APIOutgoingHeaderID), v2APIHeader)
 	assert.Equal(t, "application/json", request.Header.Get("Content-Type"))
 
 	request, err = client.V2().CertificateIssueRequest(issuerName, issue)
@@ -39,6 +39,32 @@ func TestClientV2_CertificateIssueRequest(t *testing.T) {
 	assert.Equal(t, request.URL.Path, reqURL)
 
 	assert.Equal(t, request.Method, http.MethodPost)
+}
+
+// TestClientV2_IssuerActionRequests_EscapeName checks the issuer name is one
+// path segment in issue and sign, and that empty, "." and ".." are refused, so
+// a name can't reach another route.
+func TestClientV2_IssuerActionRequests_EscapeName(t *testing.T) {
+	config := GetConfigForTest("localhost")
+	client, err := NewClientFromJwt(config)
+	require.NoError(t, err)
+	issue := Issue{Subject: IssuerSubject{CommonName: "CommonName"}}
+	sign := Sign{Csr: "csr"}
+
+	req, err := client.V2().CertificateIssueRequest("my issuer/x", issue)
+	require.NoError(t, err)
+	assert.Equal(t, "localhost/issuers/my%20issuer%2Fx/issue", req.URL.EscapedPath())
+
+	req, err = client.V2().CertificateSignRequest("my issuer/x", sign)
+	require.NoError(t, err)
+	assert.Equal(t, "localhost/issuers/my%20issuer%2Fx/sign", req.URL.EscapedPath())
+
+	for _, bad := range []string{"", ".", ".."} {
+		_, err = client.V2().CertificateIssueRequest(bad, issue)
+		assert.Error(t, err, "issue %q", bad)
+		_, err = client.V2().CertificateSignRequest(bad, sign)
+		assert.Error(t, err, "sign %q", bad)
+	}
 }
 
 func TestClientV2_CertificateSignRequest(t *testing.T) {
@@ -56,7 +82,7 @@ func TestClientV2_CertificateSignRequest(t *testing.T) {
 	request, err := client.V2().CertificateSignRequest(issuerName, sign)
 	require.NoError(t, err)
 
-	assert.Equal(t, request.Header.Get(v2APIOutgoingHeaderID), v2APIHeaderBeta)
+	assert.Equal(t, request.Header.Get(v2APIOutgoingHeaderID), v2APIHeader)
 	assert.Equal(t, "application/json", request.Header.Get("Content-Type"))
 
 	request, err = client.V2().CertificateSignRequest(issuerName, sign)
