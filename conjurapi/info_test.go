@@ -177,9 +177,9 @@ func TestProbeSelfHostedSurface(t *testing.T) {
 		mockServer, mockClient, _ := createMockConjurClient(t)
 		defer mockServer.Close()
 
-		hasSurface, err := ProbeSelfHostedSurface(mockClient.GetConfig())
+		got, err := ProbeSelfHostedSurface(mockClient.GetConfig())
 		require.NoError(t, err)
-		assert.True(t, hasSurface)
+		assert.Equal(t, SelfHostedSurfacePresent, got)
 	})
 
 	t.Run("reports no surface for a server without the self-hosted endpoints", func(t *testing.T) {
@@ -195,19 +195,19 @@ func TestProbeSelfHostedSurface(t *testing.T) {
 		mockServer, mockClient, _ := createMockConjurClient(t)
 		defer mockServer.Close()
 
-		hasSurface, err := ProbeSelfHostedSurface(mockClient.GetConfig())
+		got, err := ProbeSelfHostedSurface(mockClient.GetConfig())
 		require.NoError(t, err)
-		assert.False(t, hasSurface)
+		assert.Equal(t, SelfHostedSurfaceAbsent, got)
 	})
 
-	t.Run("reports no surface when nothing answers", func(t *testing.T) {
-		hasSurface, err := ProbeSelfHostedSurface(Config{
+	t.Run("reports unknown when nothing answers", func(t *testing.T) {
+		got, err := ProbeSelfHostedSurface(Config{
 			Account:      "conjur",
 			ApplianceURL: "http://127.0.0.1:1/api",
 			Environment:  EnvironmentSaaS,
 		})
 		require.NoError(t, err)
-		assert.False(t, hasSurface)
+		assert.Equal(t, SelfHostedSurfaceUnknown, got)
 	})
 
 	t.Run("returns an error for an unreadable certificate", func(t *testing.T) {

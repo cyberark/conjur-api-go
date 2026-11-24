@@ -43,16 +43,34 @@ func (c *Client) HasSelfHostedSurface() bool {
 	return hasSurface
 }
 
-// ProbeSelfHostedSurface reports whether the appliance exposes the Self-Hosted
-// endpoints, using the short probe timeout. An appliance that does not answer
-// reports no surface.
-func ProbeSelfHostedSurface(config Config) (hasSurface bool, err error) {
+// SelfHostedSurface is the result of probing for the Self-Hosted endpoints.
+type SelfHostedSurface int
+
+const (
+	// SelfHostedSurfaceAbsent means the host answered without them.
+	SelfHostedSurfaceAbsent SelfHostedSurface = iota
+	// SelfHostedSurfacePresent means the Self-Hosted endpoints answered.
+	SelfHostedSurfacePresent
+	// SelfHostedSurfaceUnknown means the host could not be reached.
+	SelfHostedSurfaceUnknown
+)
+
+// ProbeSelfHostedSurface probes the host for the Self-Hosted endpoints, using
+// the short probe timeout. err is non-nil only for invalid TLS settings.
+func ProbeSelfHostedSurface(config Config) (SelfHostedSurface, error) {
 	httpClient, err := createProbeHttpClient(config)
 	if err != nil {
-		return false, err
+		return SelfHostedSurfaceUnknown, err
 	}
 	client := &Client{config: config, httpClient: httpClient}
-	return client.HasSelfHostedSurface(), nil
+	hasSurface, confident := client.classifySelfHostedSurface()
+	switch {
+	case hasSurface:
+		return SelfHostedSurfacePresent, nil
+	case !confident:
+		return SelfHostedSurfaceUnknown, nil
+	}
+	return SelfHostedSurfaceAbsent, nil
 }
 
 // CheckEdgeHealth reports whether the appliance answers 200 on /health at the
