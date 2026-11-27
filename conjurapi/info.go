@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strings"
 
@@ -40,6 +41,65 @@ type EnterpriseInfoService struct {
 func (c *Client) HasSelfHostedSurface() bool {
 	hasSurface, _ := c.classifySelfHostedSurface()
 	return hasSurface
+}
+
+// SelfHostedSurface is the result of probing for the Self-Hosted endpoints.
+type SelfHostedSurface int
+
+const (
+	// SelfHostedSurfaceAbsent means the host answered without them.
+	SelfHostedSurfaceAbsent SelfHostedSurface = iota
+	// SelfHostedSurfacePresent means the Self-Hosted endpoints answered.
+	SelfHostedSurfacePresent
+	// SelfHostedSurfaceUnknown means the host could not be reached.
+	SelfHostedSurfaceUnknown
+)
+
+// ProbeSelfHostedSurface probes the host for the Self-Hosted endpoints, using
+// the short probe timeout. err is non-nil only for invalid TLS settings.
+func ProbeSelfHostedSurface(config Config) (SelfHostedSurface, error) {
+	httpClient, err := createProbeHttpClient(config)
+	if err != nil {
+		return SelfHostedSurfaceUnknown, err
+	}
+	client := &Client{config: config, httpClient: httpClient}
+	hasSurface, confident := client.classifySelfHostedSurface()
+	switch {
+	case hasSurface:
+		return SelfHostedSurfacePresent, nil
+	case !confident:
+		return SelfHostedSurfaceUnknown, nil
+	}
+	return SelfHostedSurfaceAbsent, nil
+}
+
+// CheckEdgeHealth reports whether the appliance answers 200 on /health at the
+// host root, which an Edge serves itself. No credentials are sent, and the short
+// probe timeout is used. err is non-nil only if the request or TLS settings are invalid.
+func CheckEdgeHealth(config Config) (ok bool, err error) {
+	healthURL, err := url.Parse(config.BaseURL())
+	if err != nil {
+		return false, err
+	}
+	healthURL.Path = "/health"
+	healthURL.RawPath = ""
+	healthURL.RawQuery = ""
+	healthURL.Fragment = ""
+
+	httpClient, err := createProbeHttpClient(config)
+	if err != nil {
+		return false, err
+	}
+	req, err := http.NewRequest(http.MethodGet, healthURL.String(), nil)
+	if err != nil {
+		return false, err
+	}
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		return false, nil
+	}
+	defer resp.Body.Close()
+	return resp.StatusCode == http.StatusOK, nil
 }
 
 // classifySelfHostedSurface probes '/info' and the root endpoint to detect a
