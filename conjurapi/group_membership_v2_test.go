@@ -57,10 +57,11 @@ func TestClientV2_AddGroupMember(t *testing.T) {
 			expectError: "Must specify a Member",
 		},
 		{
+			// The server, not the SDK, decides which kinds a group takes.
 			name:        "Invalid member kind",
 			groupID:     "data/test/test-users",
 			member:      GroupMember{ID: "workload@example.com", Kind: "invalid"},
-			expectError: "Invalid member kind: invalid",
+			expectError: "422",
 		},
 	}
 
@@ -143,10 +144,11 @@ func TestClientV2_RemoveGroupMember(t *testing.T) {
 			expectError: "Must specify a Member",
 		},
 		{
+			// The server, not the SDK, decides which kinds a group takes.
 			name:        "Invalid member kind",
 			groupID:     "data/test/test-users",
 			member:      GroupMember{ID: "workload@example.com", Kind: "invalid"},
-			expectError: "Invalid member kind: invalid",
+			expectError: "422",
 		},
 	}
 

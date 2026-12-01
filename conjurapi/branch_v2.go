@@ -29,9 +29,14 @@ type BranchesResponse struct {
 	Count    int      `json:"count"` // grand total, not the page size
 }
 
+// BranchFilter carries pagination and filter parameters. Filter is the
+// server's filter expression on name, for example "name contains apps".
+// Clauses are combined with "and" only; the server refuses "or" and
+// parentheses.
 type BranchFilter struct {
 	Limit  int
 	Offset int
+	Filter string
 }
 
 func (c *ClientV2) CreateBranch(branch Branch) (*Branch, error) {
@@ -95,7 +100,7 @@ func (c *ClientV2) CreateBranchRequest(branch Branch) (*http.Request, error) {
 		return nil, err
 	}
 
-	return newV2JSONRequest(http.MethodPost, c.branchesURL(), branch, v2APIHeaderBeta)
+	return newV2JSONRequest(http.MethodPost, c.branchesURL(), branch, v2APIHeader)
 }
 
 func (c *ClientV2) ReadBranchRequest(identifier string) (*http.Request, error) {
@@ -107,28 +112,11 @@ func (c *ClientV2) ReadBranchRequest(identifier string) (*http.Request, error) {
 	if err != nil {
 		return nil, err
 	}
-	return newV2Request(http.MethodGet, branchURL, v2APIHeaderBeta)
+	return newV2Request(http.MethodGet, branchURL, v2APIHeader)
 }
 
 func (c *ClientV2) ReadBranchesRequest(filter *BranchFilter) (*http.Request, error) {
-	baseURL := c.branchesURL()
-	query := url.Values{}
-
-	if filter != nil {
-		if filter.Limit > 0 {
-			query.Add("limit", fmt.Sprintf("%d", filter.Limit))
-		}
-		if filter.Offset > 0 {
-			query.Add("offset", fmt.Sprintf("%d", filter.Offset))
-		}
-	}
-
-	requestURL := baseURL
-	if encoded := query.Encode(); encoded != "" {
-		requestURL = fmt.Sprintf("%s?%s", baseURL, encoded)
-	}
-
-	return newV2Request(http.MethodGet, requestURL, v2APIHeaderBeta)
+	return newV2Request(http.MethodGet, withQuery(c.branchesURL(), filter.query()), v2APIHeader)
 }
 
 // UpdateBranchRequest builds the branch PATCH request. A nil owner is not sent.
@@ -149,7 +137,7 @@ func (c *ClientV2) UpdateBranchRequest(branchName string, owner *Owner, annotati
 	if err != nil {
 		return nil, err
 	}
-	return newV2JSONRequest(http.MethodPatch, branchURL, payload, v2APIHeaderBeta)
+	return newV2JSONRequest(http.MethodPatch, branchURL, payload, v2APIHeader)
 }
 
 func (c *ClientV2) DeleteBranchRequest(identifier string) (*http.Request, error) {
@@ -161,7 +149,15 @@ func (c *ClientV2) DeleteBranchRequest(identifier string) (*http.Request, error)
 	if err != nil {
 		return nil, err
 	}
-	return newV2Request(http.MethodDelete, branchURL, v2APIHeaderBeta)
+	return newV2Request(http.MethodDelete, branchURL, v2APIHeader)
+}
+
+// query returns the list query for f; a nil filter asks for the default page.
+func (f *BranchFilter) query() url.Values {
+	if f == nil {
+		return v2ListQuery(0, 0, "")
+	}
+	return v2ListQuery(f.Limit, f.Offset, f.Filter)
 }
 
 func (b Branch) Validate() error {

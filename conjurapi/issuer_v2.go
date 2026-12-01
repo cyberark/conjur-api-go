@@ -80,12 +80,12 @@ func (c *ClientV2) CertificateIssueRequest(issuerName string, issue Issue) (*htt
 		return nil, err
 	}
 
-	path := fmt.Sprintf("issuers/%s/issue", issuerName)
+	issueURL, err := c.issuerActionURL(issuerName, "issue")
+	if err != nil {
+		return nil, err
+	}
 
-	c.issuersURL(c.config.Account)
-	branchURL := makeRouterURL(c.config.ApplianceURL, path).String()
-
-	return newV2JSONRequest(http.MethodPost, branchURL, issue, v2APIHeaderBeta)
+	return newV2JSONRequest(http.MethodPost, issueURL, issue, v2APIHeader)
 }
 
 func (c *ClientV2) CertificateIssue(issuerName string, issue Issue) (*CertificateResponse, error) {
@@ -103,11 +103,12 @@ func (c *ClientV2) CertificateSignRequest(issuerName string, sign Sign) (*http.R
 		return nil, err
 	}
 
-	path := fmt.Sprintf("issuers/%s/sign", issuerName)
+	signURL, err := c.issuerActionURL(issuerName, "sign")
+	if err != nil {
+		return nil, err
+	}
 
-	branchURL := makeRouterURL(c.config.ApplianceURL, path).String()
-
-	return newV2JSONRequest(http.MethodPost, branchURL, sign, v2APIHeaderBeta)
+	return newV2JSONRequest(http.MethodPost, signURL, sign, v2APIHeader)
 }
 
 func (c *ClientV2) CertificateSign(issuerName string, sign Sign) (*CertificateResponse, error) {
@@ -117,4 +118,15 @@ func (c *ClientV2) CertificateSign(issuerName string, sign Sign) (*CertificateRe
 	}
 
 	return submitAndUnmarshal[CertificateResponse](c, req)
+}
+
+// issuerActionURL builds /issuers/<issuerName>/<action>. The issuer name is
+// escaped as one path segment, and empty, "." and ".." are refused, so a name
+// can't reach another route.
+func (c *ClientV2) issuerActionURL(issuerName, action string) (string, error) {
+	escaped, err := escapePathSegments("Issuer name", []string{issuerName})
+	if err != nil {
+		return "", err
+	}
+	return makeRouterURL(c.config.ApplianceURL, "issuers", escaped[0], action).String(), nil
 }

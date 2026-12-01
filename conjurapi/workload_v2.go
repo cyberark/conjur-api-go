@@ -12,6 +12,10 @@ import (
 // "authn-descriptors" and no longer answers the old path.
 const authnDescriptorsSegment = "authn-descriptors"
 
+// apiKeyDescriptorType is the one authn descriptor type without a service ID:
+// its routes end in /authn-descriptors/api_key.
+const apiKeyDescriptorType = "api_key"
+
 // AuthnDescriptor describes an authenticator for a workload. Data is a
 // raw map (structure varies by Type) sent flat to the server without
 // a wrapper key: {"type": "jwt", "data": {"claim": "value"}}.
@@ -21,57 +25,35 @@ type AuthnDescriptor struct {
 	Data      map[string]any `json:"data,omitempty"`
 }
 
+// Workload is a workload as CreateWorkload sends it and the read calls return
+// it, with the fields of the published API.
+//
+//   - Type defaults to "other" on create.
+//   - Subtype applies only to the "kubernetes" type (gke, openshift, eks or
+//     aks); the server defaults it to openshift there.
+//   - IdentitySource and CreatedAt are set by the server and returned by the
+//     read calls; CreateWorkload doesn't send them.
+//
+// A workload's authn descriptors aren't part of it: add them with
+// AddAuthnDescriptor and read them with ListAuthnDescriptors.
 type Workload struct {
-	Name             string            `json:"name"`
-	Branch           string            `json:"branch"`
-	Type             string            `json:"type,omitempty"`
-	Owner            *Owner            `json:"owner,omitempty"`
-	Annotations      map[string]string `json:"annotations,omitempty"`
-	AuthnDescriptors []AuthnDescriptor `json:"authn_descriptors"`
-	RestrictedTo     []string          `json:"restricted_to,omitempty"`
-
-	// Server-filled attributes returned by GET/PATCH but never sent on create.
-	// Carried on Workload rather than a separate response type
-	// since the response here is just a superset of the request
-	// All are omitempty, so CreateWorkload payloads are unaffected and a
-	// read-back Workload keeps the values the server filled in.
-	//
-	// AuthenticationSource is also settable via WorkloadFields on PATCH, so
-	// it's exposed here for callers to read back. IdentitySource and
-	// CreatedAt are read-only.
-	AuthenticationSource string `json:"authentication_source,omitempty"`
-	IdentitySource       string `json:"identity_source,omitempty"`
-	CreatedAt            string `json:"created_at,omitempty"`
+	Name           string            `json:"name"`
+	Branch         string            `json:"branch"`
+	Type           string            `json:"type,omitempty"`
+	Subtype        string            `json:"subtype,omitempty"`
+	Annotations    map[string]string `json:"annotations,omitempty"`
+	IdentitySource string            `json:"identity_source,omitempty"`
+	CreatedAt      string            `json:"created_at,omitempty"`
 }
 
 // WorkloadFields is the request body for UpdateWorkload (PATCH) and
-// ReplaceWorkload (PUT). On PATCH, unset attributes are unchanged on the
-// server. On PUT, they are cleared, and so are the annotations left out.
-//
-// The server's PATCH semantics are not the same for every attribute, and not
-// what the shared endpoint suggests:
-//
-//   - AuthnDescriptors replaces the whole array, and each descriptor's Data with
-//     it. Leaving the attribute unset keeps the existing descriptors; sending a
-//     shorter array deletes the ones left out.
-//   - Annotations merges. A key absent from the map keeps whatever value the
-//     server holds, so an annotation cannot be removed through this endpoint.
-//   - RestrictedTo replaces. Entries are normalized server-side, so "1.2.3.4"
-//     reads back as "1.2.3.4/32".
+// ReplaceWorkload (PUT): a workload's annotations, the only fields the
+// published API lets either change. PATCH merges them into the stored ones, so
+// an annotation can't be removed that way; PUT replaces them all. A workload's
+// authn descriptors have their own calls: AddAuthnDescriptor,
+// ReplaceAuthnDescriptor, UpdateAuthnDescriptor and DeleteAuthnDescriptor.
 type WorkloadFields struct {
-	Annotations      map[string]string `json:"annotations,omitempty"`
-	AuthnDescriptors []AuthnDescriptor `json:"authn_descriptors,omitempty"`
-
-	// RestrictedTo is a pointer so removing every CIDR restriction is
-	// expressible: nil omits the attribute, leaving the server's value alone,
-	// while a pointer to an empty slice sends "restricted_to": [] - omitempty
-	// tests the pointer, not the slice, so the empty slice still reaches the
-	// wire. A plain []string can't express both, since an empty slice is
-	// indistinguishable from a nil one under omitempty, and without it a nil
-	// slice sends null, which the server rejects with a 422.
-	RestrictedTo *[]string `json:"restricted_to,omitempty"`
-
-	AuthenticationSource string `json:"authentication_source,omitempty"`
+	Annotations map[string]string `json:"annotations,omitempty"`
 }
 
 // WorkloadListResponse is the paginated list envelope returned by GET /workloads.
@@ -80,10 +62,14 @@ type WorkloadListResponse struct {
 	Count     int        `json:"count"` // grand total, not the page size
 }
 
-// WorkloadFilter carries pagination parameters for ListWorkloads.
+// WorkloadFilter carries pagination and filter parameters for ListWorkloads.
+// Filter is the server's filter expression on name and type, for example
+// "type eq kubernetes and name startswith app". Clauses are combined with
+// "and" only; the server refuses "or" and parentheses.
 type WorkloadFilter struct {
 	Limit  int
 	Offset int
+	Filter string
 }
 
 // authnDescriptorResponse is the response to
@@ -129,16 +115,11 @@ func (c *ClientV2) DeleteWorkload(workloadID string) ([]byte, error) {
 	return submitAndReadData(c, req)
 }
 
-// CreateWorkloadRequest builds a request to create a workload.
+// CreateWorkloadRequest builds a request to create a workload. A new workload
+// has no authn descriptors, so it can't authenticate until one is added with
+// AddAuthnDescriptor. The server-set IdentitySource and CreatedAt aren't sent.
 func (c *ClientV2) CreateWorkloadRequest(workload Workload) (*http.Request, error) {
 	if err := workload.Validate(); err != nil {
-		return nil, err
-	}
-
-	if len(workload.AuthnDescriptors) == 0 {
-		return nil, fmt.Errorf("Must specify at least one authenticator in authn_descriptors")
-	}
-	if err := validateAuthnDescriptors(workload.AuthnDescriptors); err != nil {
 		return nil, err
 	}
 
@@ -146,23 +127,9 @@ func (c *ClientV2) CreateWorkloadRequest(workload Workload) (*http.Request, erro
 	if workload.Type == "" {
 		workload.Type = "other"
 	}
+	workload.IdentitySource, workload.CreatedAt = "", ""
 
 	return newV2JSONRequest(http.MethodPost, c.workloadsURL(), workload, v2APIHeader)
-}
-
-// validateAuthnDescriptors checks the one structural constraint that makes a
-// descriptor unsendable: a missing type. Server-side policy - how many
-// descriptors are allowed, and which types may repeat - is deliberately left
-// to the server, so raising a limit there doesn't require a release of this
-// library and a bump in every consumer that pins it.
-func validateAuthnDescriptors(descriptors []AuthnDescriptor) error {
-	var errs []error
-	for i, d := range descriptors {
-		if d.Type == "" {
-			errs = append(errs, fmt.Errorf("authn_descriptors[%d] missing type", i))
-		}
-	}
-	return errors.Join(errs...)
 }
 
 // DeleteWorkloadRequest builds a request to delete a workload.
@@ -207,21 +174,7 @@ func (c *ClientV2) ListWorkloads(filter *WorkloadFilter) (*WorkloadListResponse,
 
 // ListWorkloadsRequest builds a request to list workloads.
 func (c *ClientV2) ListWorkloadsRequest(filter *WorkloadFilter) (*http.Request, error) {
-	requestURL := c.workloadsURL()
-	query := url.Values{}
-	if filter != nil {
-		if filter.Limit > 0 {
-			query.Add("limit", fmt.Sprintf("%d", filter.Limit))
-		}
-		if filter.Offset > 0 {
-			query.Add("offset", fmt.Sprintf("%d", filter.Offset))
-		}
-	}
-	if encoded := query.Encode(); encoded != "" {
-		requestURL = fmt.Sprintf("%s?%s", requestURL, encoded)
-	}
-
-	return newV2Request(http.MethodGet, requestURL, v2APIHeader)
+	return newV2Request(http.MethodGet, withQuery(c.workloadsURL(), filter.query()), v2APIHeader)
 }
 
 // UpdateWorkload patches attributes; unset ones remain unchanged.
@@ -237,10 +190,6 @@ func (c *ClientV2) UpdateWorkload(identifier string, update WorkloadFields) (*Wo
 // UpdateWorkloadRequest builds a request to partially update a workload
 // (PATCH). Attributes left unset on update are left unchanged by the server.
 func (c *ClientV2) UpdateWorkloadRequest(identifier string, update WorkloadFields) (*http.Request, error) {
-	if err := validateAuthnDescriptors(update.AuthnDescriptors); err != nil {
-		return nil, err
-	}
-
 	reqURL, err := c.workloadURL(identifier)
 	if err != nil {
 		return nil, err
@@ -248,7 +197,9 @@ func (c *ClientV2) UpdateWorkloadRequest(identifier string, update WorkloadField
 	return newV2JSONRequest(http.MethodPatch, reqURL, update, v2APIHeader)
 }
 
-// ReplaceWorkload replaces a workload's mutable fields (PUT); fields omitted from update are cleared.
+// ReplaceWorkload replaces a workload's annotations (PUT); the ones left out of
+// update are removed. Its authn descriptors, group memberships and the
+// permissions on it are kept.
 func (c *ClientV2) ReplaceWorkload(identifier string, update WorkloadFields) (*Workload, error) {
 	req, err := c.ReplaceWorkloadRequest(identifier, update)
 	if err != nil {
@@ -258,17 +209,8 @@ func (c *ClientV2) ReplaceWorkload(identifier string, update WorkloadFields) (*W
 	return submitAndUnmarshal[Workload](c, req)
 }
 
-// ReplaceWorkloadRequest builds a request to replace a workload. A PUT
-// replaces the descriptors too, so like CreateWorkloadRequest it needs at
-// least one.
+// ReplaceWorkloadRequest builds a request to replace a workload (PUT).
 func (c *ClientV2) ReplaceWorkloadRequest(identifier string, update WorkloadFields) (*http.Request, error) {
-	if len(update.AuthnDescriptors) == 0 {
-		return nil, fmt.Errorf("Must specify at least one authenticator in authn_descriptors")
-	}
-	if err := validateAuthnDescriptors(update.AuthnDescriptors); err != nil {
-		return nil, err
-	}
-
 	reqURL, err := c.workloadURL(identifier)
 	if err != nil {
 		return nil, err
@@ -276,9 +218,8 @@ func (c *ClientV2) ReplaceWorkloadRequest(identifier string, update WorkloadFiel
 	return newV2JSONRequest(http.MethodPut, reqURL, update, v2APIHeader)
 }
 
-// ListAuthnDescriptors returns a workload's authn descriptors. The server no
-// longer returns them with the workload, so GetWorkload and ListWorkloads leave
-// Workload.AuthnDescriptors empty. An api_key descriptor never carries the key.
+// ListAuthnDescriptors returns a workload's authn descriptors. An api_key
+// descriptor never carries the key.
 func (c *ClientV2) ListAuthnDescriptors(identifier string) (*AuthnDescriptorListResponse, error) {
 	req, err := c.ListAuthnDescriptorsRequest(identifier)
 	if err != nil {
@@ -296,6 +237,82 @@ func (c *ClientV2) ListAuthnDescriptorsRequest(identifier string) (*http.Request
 		return nil, err
 	}
 	return newV2Request(http.MethodGet, reqURL, v2APIHeader)
+}
+
+// AddAuthnDescriptor adds one authn descriptor to a workload and returns it as
+// the server stored it. For an api_key descriptor, Data["value"] holds the new
+// API key: this is the only response that carries it.
+func (c *ClientV2) AddAuthnDescriptor(identifier string, descriptor AuthnDescriptor) (*AuthnDescriptor, error) {
+	req, err := c.AddAuthnDescriptorRequest(identifier, descriptor)
+	if err != nil {
+		return nil, err
+	}
+
+	return submitAndUnmarshal[AuthnDescriptor](c, req)
+}
+
+// AddAuthnDescriptorRequest builds a request to add one authn descriptor
+// (POST /workloads/<identifier>/authn-descriptors). The whole descriptor -
+// type, service_id and data - is the body.
+func (c *ClientV2) AddAuthnDescriptorRequest(identifier string, descriptor AuthnDescriptor) (*http.Request, error) {
+	if err := descriptor.validateAsTarget(); err != nil {
+		return nil, err
+	}
+
+	reqURL, err := c.workloadURL(identifier, authnDescriptorsSegment)
+	if err != nil {
+		return nil, err
+	}
+	return newV2JSONRequest(http.MethodPost, reqURL, descriptor, v2APIHeader)
+}
+
+// GetAuthnDescriptor reads one authn descriptor, addressed by Type and
+// ServiceID. An api_key descriptor never carries the key.
+func (c *ClientV2) GetAuthnDescriptor(identifier string, descriptor AuthnDescriptor) (*AuthnDescriptor, error) {
+	req, err := c.GetAuthnDescriptorRequest(identifier, descriptor)
+	if err != nil {
+		return nil, err
+	}
+
+	return submitAndUnmarshal[AuthnDescriptor](c, req)
+}
+
+// GetAuthnDescriptorRequest builds a request to read one authn descriptor
+// (GET /workloads/<identifier>/authn-descriptors/<type>[/<serviceID>]).
+func (c *ClientV2) GetAuthnDescriptorRequest(identifier string, descriptor AuthnDescriptor) (*http.Request, error) {
+	reqURL, err := c.authnDescriptorURL(identifier, descriptor)
+	if err != nil {
+		return nil, err
+	}
+	return newV2Request(http.MethodGet, reqURL, v2APIHeader)
+}
+
+// ReplaceAuthnDescriptor replaces the data of one authn descriptor and returns
+// it. Unlike UpdateAuthnDescriptor, data keys left out are removed. api_key and
+// aws_iam descriptors have no data to replace.
+func (c *ClientV2) ReplaceAuthnDescriptor(identifier string, descriptor AuthnDescriptor) (*AuthnDescriptor, error) {
+	req, err := c.ReplaceAuthnDescriptorRequest(identifier, descriptor)
+	if err != nil {
+		return nil, err
+	}
+
+	return submitAndUnmarshal[AuthnDescriptor](c, req)
+}
+
+// ReplaceAuthnDescriptorRequest builds a request to replace one authn
+// descriptor's data (PUT /workloads/<identifier>/authn-descriptors/<type>/<serviceID>).
+// Only descriptor.Data is sent; a nil map is sent as {}.
+func (c *ClientV2) ReplaceAuthnDescriptorRequest(identifier string, descriptor AuthnDescriptor) (*http.Request, error) {
+	reqURL, err := c.authnDescriptorURL(identifier, descriptor)
+	if err != nil {
+		return nil, err
+	}
+
+	data := descriptor.Data
+	if data == nil {
+		data = map[string]any{}
+	}
+	return newV2JSONRequest(http.MethodPut, reqURL, data, v2APIHeader)
 }
 
 // UpdateAuthnDescriptor updates the data of a single authn descriptor on a
@@ -343,20 +360,34 @@ func (c *ClientV2) DeleteAuthnDescriptor(identifier string, descriptor AuthnDesc
 
 // DeleteAuthnDescriptorRequest builds a request to delete one authn descriptor.
 func (c *ClientV2) DeleteAuthnDescriptorRequest(identifier string, descriptor AuthnDescriptor) (*http.Request, error) {
-	if err := descriptor.validateAsDeleteTarget(); err != nil {
-		return nil, err
-	}
-
-	// api_key has no service_id, so the segment is left out rather than empty.
-	extra := []string{authnDescriptorsSegment, descriptor.Type}
-	if descriptor.ServiceID != "" {
-		extra = append(extra, descriptor.ServiceID)
-	}
-	reqURL, err := c.workloadURL(identifier, extra...)
+	reqURL, err := c.authnDescriptorURL(identifier, descriptor)
 	if err != nil {
 		return nil, err
 	}
 	return newV2Request(http.MethodDelete, reqURL, v2APIHeader)
+}
+
+// authnDescriptorURL builds /workloads/<identifier>/authn-descriptors/<type>[/<serviceID>]
+// for one descriptor, after validateAsTarget. api_key has no service_id, so
+// that segment is left out rather than empty.
+func (c *ClientV2) authnDescriptorURL(identifier string, descriptor AuthnDescriptor) (string, error) {
+	if err := descriptor.validateAsTarget(); err != nil {
+		return "", err
+	}
+
+	extra := []string{authnDescriptorsSegment, descriptor.Type}
+	if descriptor.ServiceID != "" {
+		extra = append(extra, descriptor.ServiceID)
+	}
+	return c.workloadURL(identifier, extra...)
+}
+
+// query returns the list query for f; a nil filter asks for the default page.
+func (f *WorkloadFilter) query() url.Values {
+	if f == nil {
+		return v2ListQuery(0, 0, "")
+	}
+	return v2ListQuery(f.Limit, f.Offset, f.Filter)
 }
 
 func (w Workload) Validate() error {
@@ -389,18 +420,19 @@ func (d AuthnDescriptor) validateAsUpdateTarget() error {
 	return errors.Join(errs...)
 }
 
-// validateAsDeleteTarget requires Type, and ServiceID for every type but
-// api_key. api_key has no ServiceID, so one set there is rejected rather than
-// sent as an extra URL segment.
-func (d AuthnDescriptor) validateAsDeleteTarget() error {
+// validateAsTarget checks what identifies one descriptor - for adding it, or
+// for addressing it to read, replace or delete: Type, and ServiceID for every
+// type but api_key. api_key has no ServiceID, so one set there is rejected
+// rather than sent as an extra URL segment or a body field.
+func (d AuthnDescriptor) validateAsTarget() error {
 	var errs []error
 	if d.Type == "" {
 		errs = append(errs, fmt.Errorf("Must specify an authn descriptor type"))
 	}
-	if d.Type != "api_key" && d.ServiceID == "" {
+	if d.Type != apiKeyDescriptorType && d.ServiceID == "" {
 		errs = append(errs, fmt.Errorf("Must specify an authn descriptor service ID"))
 	}
-	if d.Type == "api_key" && d.ServiceID != "" {
+	if d.Type == apiKeyDescriptorType && d.ServiceID != "" {
 		errs = append(errs, fmt.Errorf("Must not specify a service ID for an api_key authn descriptor"))
 	}
 	return errors.Join(errs...)

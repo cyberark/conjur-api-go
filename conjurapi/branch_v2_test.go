@@ -35,8 +35,8 @@ func NewHandler(t *testing.T) http.Handler {
 		}
 
 		// all requests V2 must contain V2 API HEADER
-		if r.Header.Get("Accept") != v2APIHeaderBeta {
-			t.Errorf("Expected Accept: %s header, got: %s", v2APIHeaderBeta, r.Header.Get("Accept"))
+		if r.Header.Get("Accept") != v2APIHeader {
+			t.Errorf("Expected Accept: %s header, got: %s", v2APIHeader, r.Header.Get("Accept"))
 			w.WriteHeader(http.StatusInternalServerError)
 			w.Write([]byte("invalid Accept header"))
 			return
@@ -62,7 +62,7 @@ func NewHandler(t *testing.T) http.Handler {
 					w.Write([]byte("invalid branch payload"))
 					return
 				}
-				w.Header().Add(v2APIIncomingHeaderID, v2APIHeaderBeta)
+				w.Header().Add(v2APIIncomingHeaderID, v2APIHeader)
 				w.WriteHeader(http.StatusOK)
 				w.Write([]byte(`{"name":"testBranchName","owner":null,"branch":"branch","annotations":null}`))
 				return
@@ -73,7 +73,7 @@ func NewHandler(t *testing.T) http.Handler {
 		if r.URL.Path == customUrl {
 			if r.Method == http.MethodGet {
 				response := `{"name":"` + testBranchName + `","owner": {"kind": "user","id": "user1"},"branch":"` + testBranchBranch + `","annotations": {"myannkey": "myannvalue","description": "This is my description"}}`
-				w.Header().Add(v2APIIncomingHeaderID, v2APIHeaderBeta)
+				w.Header().Add(v2APIIncomingHeaderID, v2APIHeader)
 				w.WriteHeader(http.StatusOK)
 				w.Write([]byte(response))
 				return
@@ -84,7 +84,7 @@ func NewHandler(t *testing.T) http.Handler {
 		if r.URL.Path == customUrl {
 			if r.Method == http.MethodGet {
 				response := `{"branches":[{"name":"` + testBranchName + `","owner": {"kind": "user","id": "user1"},"branch":"` + testBranchBranch + `","annotations": {"myannkey": "myannvalue","description": "This is my description"}}],"count":1}`
-				w.Header().Add(v2APIIncomingHeaderID, v2APIHeaderBeta)
+				w.Header().Add(v2APIIncomingHeaderID, v2APIHeader)
 				w.WriteHeader(http.StatusOK)
 				w.Write([]byte(response))
 				return
@@ -105,7 +105,7 @@ func NewHandler(t *testing.T) http.Handler {
 					}
 				}
 				response := `{"name":"` + testBranchName + `","branch":"` + testBranchBranch + `","annotations": {"myannkey": "myannvalue"},"created_at":"2026-01-02T03:04:05Z"}`
-				w.Header().Add(v2APIIncomingHeaderID, v2APIHeaderBeta)
+				w.Header().Add(v2APIIncomingHeaderID, v2APIHeader)
 				w.WriteHeader(http.StatusOK)
 				w.Write([]byte(response))
 				return
@@ -115,7 +115,7 @@ func NewHandler(t *testing.T) http.Handler {
 		customUrl = "/branches/" + testAccount + "/" + testBranchBranch
 		if r.URL.Path == customUrl {
 			if r.Method == http.MethodDelete {
-				w.Header().Add(v2APIIncomingHeaderID, v2APIHeaderBeta)
+				w.Header().Add(v2APIIncomingHeaderID, v2APIHeader)
 				w.WriteHeader(http.StatusNoContent)
 				return
 			}
@@ -271,7 +271,7 @@ func TestClientV2_CreateBranchRequest(t *testing.T) {
 
 	req, err := client.V2().CreateBranchRequest(branch)
 	assert.NoError(t, err)
-	assert.Equal(t, v2APIHeaderBeta, req.Header.Get(v2APIOutgoingHeaderID))
+	assert.Equal(t, v2APIHeader, req.Header.Get(v2APIOutgoingHeaderID))
 	assert.Equal(t, "application/json", req.Header.Get("Content-Type"))
 	assert.Equal(t, "localhost/branches/account", req.URL.Path)
 	assert.Equal(t, http.MethodPost, req.Method)
@@ -295,7 +295,7 @@ func TestClientV2_ReadBranchRequest(t *testing.T) {
 
 	request, err := client.V2().ReadBranchRequest(ident)
 	require.NoError(t, err)
-	assert.Equal(t, v2APIHeaderBeta, request.Header.Get(v2APIOutgoingHeaderID))
+	assert.Equal(t, v2APIHeader, request.Header.Get(v2APIOutgoingHeaderID))
 	assert.Equal(t, "localhost/branches/"+testAccount+"/"+ident, request.URL.Path)
 	assert.Equal(t, http.MethodGet, request.Method)
 
@@ -312,7 +312,7 @@ func TestClientV2_ReadBranchesRequest(t *testing.T) {
 
 	request, err := client.V2().ReadBranchesRequest(nil)
 	require.NoError(t, err)
-	assert.Equal(t, v2APIHeaderBeta, request.Header.Get(v2APIOutgoingHeaderID))
+	assert.Equal(t, v2APIHeader, request.Header.Get(v2APIOutgoingHeaderID))
 	assert.Equal(t, "localhost/branches/"+testAccount, request.URL.Path)
 	assert.Empty(t, request.URL.RawQuery)
 	assert.Equal(t, http.MethodGet, request.Method)
@@ -351,7 +351,7 @@ func TestClientV2_UpdateBranchRequest(t *testing.T) {
 	request, err := client.V2().UpdateBranchRequest(branchName, nil, annotations)
 	assert.NoError(t, err)
 	assert.Equal(t, "application/json", request.Header.Get("Content-Type"))
-	assert.Equal(t, v2APIHeaderBeta, request.Header.Get(v2APIOutgoingHeaderID))
+	assert.Equal(t, v2APIHeader, request.Header.Get(v2APIOutgoingHeaderID))
 	assert.Equal(t, "localhost/branches/"+account+"/"+branchName, request.URL.Path)
 	assert.Equal(t, http.MethodPatch, request.Method)
 
@@ -395,7 +395,7 @@ func TestClientV2_DeleteBranchRequest(t *testing.T) {
 
 	request, err := client.V2().DeleteBranchRequest(ident)
 	assert.NoError(t, err)
-	assert.Equal(t, v2APIHeaderBeta, request.Header.Get(v2APIOutgoingHeaderID))
+	assert.Equal(t, v2APIHeader, request.Header.Get(v2APIOutgoingHeaderID))
 	assert.Equal(t, "localhost/branches/"+testAccount+"/"+ident, request.URL.Path)
 	assert.Equal(t, http.MethodDelete, request.Method)
 }

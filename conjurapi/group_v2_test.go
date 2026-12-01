@@ -82,7 +82,7 @@ func TestCreateGroupRequest_OnlyPermittedFields(t *testing.T) {
 	assert.Equal(t, http.MethodPost, req.Method)
 	assert.Equal(t, "localhost/groups", req.URL.Path) // SaaS: no account segment
 	assert.Equal(t, "application/json", req.Header.Get("Content-Type"))
-	assert.Equal(t, v2APIHeaderBeta, req.Header.Get(v2APIOutgoingHeaderID))
+	assert.Equal(t, v2APIHeader, req.Header.Get(v2APIOutgoingHeaderID))
 
 	body, _ := io.ReadAll(req.Body)
 	var sent map[string]interface{}
@@ -126,6 +126,40 @@ func TestUpdateGroupRequest_OnlyAnnotations(t *testing.T) {
 	assert.Error(t, err)
 }
 
+func TestReplaceGroupRequest_ReplacesAnnotations(t *testing.T) {
+	c := newLocalGroupClient("https://host")
+
+	req, err := c.ReplaceGroupRequest("data/my-group", map[string]string{"team": "qa"})
+	assert.NoError(t, err)
+	assert.Equal(t, http.MethodPut, req.Method)
+	assert.Equal(t, "/groups/data/my-group", req.URL.Path)
+	body, _ := io.ReadAll(req.Body)
+	assert.JSONEq(t, `{"annotations":{"team":"qa"}}`, string(body))
+
+	// Unlike UpdateGroupRequest, a nil map is sent as {}: it clears every
+	// annotation rather than being left out.
+	req, err = c.ReplaceGroupRequest("data/my-group", nil)
+	assert.NoError(t, err)
+	body, _ = io.ReadAll(req.Body)
+	assert.JSONEq(t, `{"annotations":{}}`, string(body))
+
+	_, err = c.ReplaceGroupRequest("", nil)
+	assert.Error(t, err)
+}
+
+func TestReadGroupsRequest_Filter(t *testing.T) {
+	c := newLocalGroupClient("localhost")
+
+	req, err := c.ReadGroupsRequest(&GroupFilter{Filter: "name contains admins and branch eq data"})
+	assert.NoError(t, err)
+	assert.Equal(t, "name contains admins and branch eq data", req.URL.Query().Get("filter"))
+
+	req, err = c.ListGroupMembersRequest("data/my-group", &GroupFilter{Limit: 10, Filter: "kind eq workload"})
+	assert.NoError(t, err)
+	assert.Equal(t, "kind eq workload", req.URL.Query().Get("filter"))
+	assert.Equal(t, "10", req.URL.Query().Get("limit"))
+}
+
 func TestDeleteGroupAnnotationRequest(t *testing.T) {
 	c := newLocalGroupClient("localhost")
 
@@ -152,12 +186,37 @@ func TestListGroupMembersRequest_PathAndPagination(t *testing.T) {
 	assert.Equal(t, http.MethodGet, req.Method)
 	assert.Equal(t, "localhost/groups/data/my-group/members", req.URL.Path)
 	assert.Equal(t, "limit=5", req.URL.RawQuery)
-	assert.Equal(t, v2APIHeaderBeta, req.Header.Get(v2APIOutgoingHeaderID))
+	assert.Equal(t, v2APIHeader, req.Header.Get(v2APIOutgoingHeaderID))
 }
 
 // TestRemoveGroupMemberURL_Escaping guards the member-id escaping fix: slashes
 // in the id are preserved (they map to the route's *id glob) while other
 // URL-significant characters are percent-escaped so the request URL is valid.
+// TestGroupMemberKinds_LeftToTheServer checks every kind SaaS takes reaches
+// the server - workload and swa included, which the SDK used to refuse - and
+// that only a missing kind or ID is refused client-side.
+func TestGroupMemberKinds_LeftToTheServer(t *testing.T) {
+	c := newLocalGroupClient("https://host")
+
+	for _, kind := range []string{"user", "host", "workload", "group", "swa", "cp"} {
+		member := GroupMember{ID: "data/bob", Kind: kind}
+
+		req, err := c.AddGroupMemberRequest("data/my-group", member)
+		assert.NoError(t, err, kind)
+		body, _ := io.ReadAll(req.Body)
+		assert.JSONEq(t, `{"id":"data/bob","kind":"`+kind+`"}`, string(body), kind)
+
+		req, err = c.RemoveGroupMemberRequest("data/my-group", member)
+		assert.NoError(t, err, kind)
+		assert.Equal(t, "/groups/data/my-group/members/"+kind+"/data/bob", req.URL.Path, kind)
+	}
+
+	_, err := c.AddGroupMemberRequest("data/my-group", GroupMember{ID: "data/bob"})
+	assert.ErrorContains(t, err, "Must specify a Member")
+	_, err = c.RemoveGroupMemberRequest("data/my-group", GroupMember{Kind: "workload"})
+	assert.ErrorContains(t, err, "Must specify a Member")
+}
+
 func TestRemoveGroupMemberURL_Escaping(t *testing.T) {
 	c := newLocalGroupClient("https://host")
 
@@ -242,6 +301,9 @@ func TestGroupExecutors_TypedResponses(t *testing.T) {
 		case r.Method == http.MethodPatch && r.URL.Path == "/groups/data/my-group":
 			w.WriteHeader(http.StatusOK)
 			w.Write([]byte(`{"name":"my-group","branch":"data","annotations":{"team":"wolves"},"created_at":"2026-01-02T03:04:05Z"}`))
+		case r.Method == http.MethodPut && r.URL.Path == "/groups/data/my-group":
+			w.WriteHeader(http.StatusOK)
+			w.Write([]byte(`{"name":"my-group","branch":"data","annotations":{"only":"this"},"created_at":"2026-01-02T03:04:05Z"}`))
 		case r.Method == http.MethodDelete && r.URL.Path == "/groups/data/my-group/annotations/team":
 			w.WriteHeader(http.StatusNoContent)
 		case r.Method == http.MethodDelete && r.URL.Path == "/groups/data/my-group":
@@ -268,6 +330,10 @@ func TestGroupExecutors_TypedResponses(t *testing.T) {
 	updated, err := c.V2().UpdateGroup(Group{Name: "my-group", Branch: "data", Annotations: map[string]string{"team": "wolves"}})
 	assert.NoError(t, err)
 	assert.Equal(t, "wolves", updated.Annotations["team"])
+
+	replaced, err := c.V2().ReplaceGroup(Group{Name: "my-group", Branch: "data", Annotations: map[string]string{"only": "this"}})
+	assert.NoError(t, err)
+	assert.Equal(t, map[string]string{"only": "this"}, replaced.Annotations)
 
 	assert.NoError(t, c.V2().DeleteGroupAnnotation("data/my-group", "team"))
 

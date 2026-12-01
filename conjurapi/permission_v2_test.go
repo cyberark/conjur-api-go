@@ -95,7 +95,7 @@ func TestGrantPermissionRequest_PerKindURL(t *testing.T) {
 			assert.Equal(t, http.MethodPost, req.Method)
 			assert.Equal(t, tc.path, req.URL.Path)
 			assert.Equal(t, "application/json", req.Header.Get("Content-Type"))
-			assert.Equal(t, v2APIHeaderBeta, req.Header.Get(v2APIOutgoingHeaderID))
+			assert.Equal(t, v2APIHeader, req.Header.Get(v2APIOutgoingHeaderID))
 
 			body, _ := io.ReadAll(req.Body)
 			var sent grantBody

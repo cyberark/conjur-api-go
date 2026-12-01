@@ -80,7 +80,7 @@ func TestDeleteAnnotationRequest_PerKindURL(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, http.MethodDelete, req.Method)
 			assert.Equal(t, tc.path, req.URL.Path)
-			assert.Equal(t, v2APIHeaderBeta, req.Header.Get(v2APIOutgoingHeaderID))
+			assert.Equal(t, v2APIHeader, req.Header.Get(v2APIOutgoingHeaderID))
 		})
 	}
 }
@@ -321,8 +321,8 @@ var annotationRequestCases = []struct {
 	header string
 }{
 	{AnnotationKindWorkload, "data/my-workload", "localhost/workloads/data/my-workload", v2APIHeader},
-	{AnnotationKindGroup, "data/my-group", "localhost/groups/data/my-group", v2APIHeaderBeta},
-	{AnnotationKindBranch, "data/my-branch", "localhost/branches/data/my-branch", v2APIHeaderBeta},
+	{AnnotationKindGroup, "data/my-group", "localhost/groups/data/my-group", v2APIHeader},
+	{AnnotationKindBranch, "data/my-branch", "localhost/branches/data/my-branch", v2APIHeader},
 }
 
 func TestSetAnnotationRequest_PerKind(t *testing.T) {

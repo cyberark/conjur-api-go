@@ -42,12 +42,7 @@ func newTestAnnotated(t *testing.T) (conjur *ClientV2, ids map[AnnotationKind]st
 
 	_, err = conjur.CreateGroup(Group{Branch: branch, Name: "grp"})
 	require.NoError(t, err)
-	_, err = conjur.CreateWorkload(Workload{
-		Branch:           branch,
-		Name:             "wl1",
-		AuthnDescriptors: []AuthnDescriptor{{Type: "api_key"}},
-	})
-	require.NoError(t, err)
+	createTestWorkloadWithAPIKey(t, conjur, Workload{Branch: branch, Name: "wl1"})
 
 	ids = map[AnnotationKind]string{
 		AnnotationKindBranch:   branch,
@@ -269,13 +264,7 @@ func TestClientV2_Annotations_MatchResourceField(t *testing.T) {
 		require.NoError(t, err)
 		_, err = conjur.CreateGroup(Group{Branch: parent, Name: "inline-group", Annotations: made})
 		require.NoError(t, err)
-		_, err = conjur.CreateWorkload(Workload{
-			Branch:           parent,
-			Name:             "inline-workload",
-			Annotations:      made,
-			AuthnDescriptors: []AuthnDescriptor{{Type: "api_key"}},
-		})
-		require.NoError(t, err)
+		createTestWorkloadWithAPIKey(t, conjur, Workload{Branch: parent, Name: "inline-workload", Annotations: made})
 
 		inline := map[AnnotationKind]string{
 			AnnotationKindBranch:   parent + "/inline-branch",

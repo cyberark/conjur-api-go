@@ -46,10 +46,25 @@ type AuthenticatorPatch struct {
 	Data        map[string]interface{} `json:"data,omitempty"`
 }
 
-// AuthenticatorFilter carries pagination parameters for ListAuthenticators.
+// AuthenticatorReplacement is the whole mutable state of a V2 authenticator,
+// for ReplaceAuthenticator. Enabled is always sent. Empty data or annotations
+// are left out, and the server clears what a replace leaves out. Data can't be
+// sent empty instead: aws_iam has none, and the server refuses a data field on
+// it.
+type AuthenticatorReplacement struct {
+	Enabled     bool                   `json:"enabled"`
+	Annotations map[string]string      `json:"annotations,omitempty"`
+	Data        map[string]interface{} `json:"data,omitempty"`
+}
+
+// AuthenticatorFilter carries pagination and filter parameters for
+// ListAuthenticators. Filter is the server's filter expression on name and
+// type, for example "type eq jwt". Clauses are combined with "and" only; the
+// server refuses "or" and parentheses.
 type AuthenticatorFilter struct {
 	Limit  int
 	Offset int
+	Filter string
 }
 
 const AuthenticatorsMinVersion = MinVersion
@@ -135,6 +150,32 @@ func (c *ClientV2) SetAuthenticatorEnabledV2(authenticatorType string, authentic
 	return c.UpdateAuthenticator(authenticatorType, authenticatorName, &AuthenticatorPatch{Enabled: Bool(enabled)})
 }
 
+// ReplaceAuthenticator replaces an authenticator's enabled flag, data and
+// annotations (PUT) and returns it. Unlike UpdateAuthenticator, anything left
+// out is cleared: nil data or annotations remove all of them. Permissions on
+// the authenticator are kept. Self-Hosted can't replace a gcp authenticator.
+//
+// The caller must be in data/Authn_Admins or Conjur_Cloud_Admins.
+func (c *ClientV2) ReplaceAuthenticator(authenticatorType string, authenticatorName string, replacement AuthenticatorReplacement) (*AuthenticatorResponse, error) {
+	req, err := c.ReplaceAuthenticatorRequest(authenticatorType, authenticatorName, replacement)
+	if err != nil {
+		return nil, err
+	}
+
+	return submitAndUnmarshal[AuthenticatorResponse](c, req)
+}
+
+// DeleteAuthenticatorAnnotation removes one annotation from an authenticator.
+// It's the only way to remove one: UpdateAuthenticator merges annotations.
+func (c *ClientV2) DeleteAuthenticatorAnnotation(authenticatorType string, authenticatorName string, annotationName string) error {
+	req, err := c.DeleteAuthenticatorAnnotationRequest(authenticatorType, authenticatorName, annotationName)
+	if err != nil {
+		return err
+	}
+
+	return submitAndEmpty(c, req)
+}
+
 // DeleteAuthenticator deletes an existing authenticator instance using the V2 API.
 //
 // The authenticated user must have update privileges on the authenticator.
@@ -167,7 +208,7 @@ func (c *ClientV2) CreateAuthenticatorRequest(authenticator *AuthenticatorBase) 
 		return nil, err
 	}
 
-	request, err := newV2JSONRequest(http.MethodPost, authenticatorsURL, authenticator, v2APIHeaderBeta)
+	request, err := newV2JSONRequest(http.MethodPost, authenticatorsURL, authenticator, v2APIHeader)
 	if err != nil {
 		return nil, fmt.Errorf("failed to marshal authenticator request: %w", err)
 	}
@@ -179,7 +220,7 @@ func (c *ClientV2) GetAuthenticatorRequest(authenticatorType string, serviceID s
 	if err != nil {
 		return nil, err
 	}
-	return newV2Request(http.MethodGet, authenticatorURL, v2APIHeaderBeta)
+	return newV2Request(http.MethodGet, authenticatorURL, v2APIHeader)
 }
 
 // UpdateAuthenticatorRequest builds a V2 PATCH request with the fields set on patch.
@@ -202,7 +243,7 @@ func (c *ClientV2) UpdateAuthenticatorRequest(authenticatorType string, serviceI
 		http.MethodPatch,
 		authenticatorURL,
 		patch,
-		v2APIHeaderBeta,
+		v2APIHeader,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("failed to marshal authenticator update request: %w", err)
@@ -215,7 +256,36 @@ func (c *ClientV2) DeleteAuthenticatorRequest(authenticatorType string, serviceI
 	if err != nil {
 		return nil, err
 	}
-	return newV2Request(http.MethodDelete, authenticatorURL, v2APIHeaderBeta)
+	return newV2Request(http.MethodDelete, authenticatorURL, v2APIHeader)
+}
+
+// ReplaceAuthenticatorRequest builds the authenticator PUT request. Empty data
+// and annotations are left out of the body; the server clears what's left out.
+func (c *ClientV2) ReplaceAuthenticatorRequest(authenticatorType string, serviceID string, replacement AuthenticatorReplacement) (*http.Request, error) {
+	authenticatorURL, err := c.authenticatorsURL(authenticatorType, serviceID)
+	if err != nil {
+		return nil, err
+	}
+
+	return newV2JSONRequest(http.MethodPut, authenticatorURL, replacement, v2APIHeader)
+}
+
+// DeleteAuthenticatorAnnotationRequest builds a request to delete one
+// authenticator annotation (DELETE /authenticators/<type>/<name>/annotations/<key>).
+func (c *ClientV2) DeleteAuthenticatorAnnotationRequest(authenticatorType string, serviceID string, annotationName string) (*http.Request, error) {
+	if annotationName == "" {
+		return nil, fmt.Errorf("Must specify an annotation name")
+	}
+
+	escapedName, err := escapePathSegments("Annotation name", []string{annotationName})
+	if err != nil {
+		return nil, err
+	}
+	annotationURL, err := c.authenticatorsURL(authenticatorType, serviceID, "annotations", escapedName[0])
+	if err != nil {
+		return nil, err
+	}
+	return newV2Request(http.MethodDelete, annotationURL, v2APIHeader)
 }
 
 func (c *ClientV2) ListAuthenticatorsRequest(filter *AuthenticatorFilter) (*http.Request, error) {
@@ -223,23 +293,8 @@ func (c *ClientV2) ListAuthenticatorsRequest(filter *AuthenticatorFilter) (*http
 	if err != nil {
 		return nil, err
 	}
-	query := url.Values{}
 
-	if filter != nil {
-		if filter.Limit > 0 {
-			query.Add("limit", fmt.Sprintf("%d", filter.Limit))
-		}
-		if filter.Offset > 0 {
-			query.Add("offset", fmt.Sprintf("%d", filter.Offset))
-		}
-	}
-
-	requestURL := baseURL
-	if encoded := query.Encode(); encoded != "" {
-		requestURL = fmt.Sprintf("%s?%s", baseURL, encoded)
-	}
-
-	return newV2Request(http.MethodGet, requestURL, v2APIHeaderBeta)
+	return newV2Request(http.MethodGet, withQuery(baseURL, filter.query()), v2APIHeader)
 }
 
 // checkSelfHosted reports why a Self-Hosted server would refuse p. Its V2
@@ -274,7 +329,15 @@ func canonicalizeAuthenticatorTypeV2(authenticatorType string) string {
 	return t
 }
 
-func (c *ClientV2) authenticatorsURL(authenticatorType string, serviceID string) (string, error) {
+// query returns the list query for f; a nil filter asks for the default page.
+func (f *AuthenticatorFilter) query() url.Values {
+	if f == nil {
+		return v2ListQuery(0, 0, "")
+	}
+	return v2ListQuery(f.Limit, f.Offset, f.Filter)
+}
+
+func (c *ClientV2) authenticatorsURL(authenticatorType string, serviceID string, extra ...string) (string, error) {
 	// If running against Secrets Manager SaaS, the account is not used in the URL.
 	account := c.config.Account
 	if c.config.IsSaaS() {
@@ -293,7 +356,8 @@ func (c *ClientV2) authenticatorsURL(authenticatorType string, serviceID string)
 	}
 
 	if authenticatorType != "" && authenticatorType != "authn" {
-		return makeRouterURL(c.config.ApplianceURL, "authenticators", account, escapedType, escapedServiceID).String(), nil
+		components := append([]string{"authenticators", account, escapedType, escapedServiceID}, extra...)
+		return makeRouterURL(c.config.ApplianceURL, components...).String(), nil
 	}
 
 	// For the default authenticators service endpoint

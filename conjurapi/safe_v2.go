@@ -32,13 +32,19 @@ type SafesResponse struct {
 }
 
 // SafeFilter carries pagination and filters for ListSafes.
+//
+//   - SafeType lists only safes of this type, for example managed. The server
+//     checks the value.
+//   - Filter is any further server filter expression, for example
+//     "name contains prod" or "replicated eq false". It's joined to the
+//     SafeType one with "and"; the server supports only "and", and refuses
+//     "or" and parentheses.
+//   - Extended asks the server to populate SecretsCount.
 type SafeFilter struct {
-	Limit  int
-	Offset int
-	// SafeType lists only safes of this type, for example managed. The server
-	// checks the value.
+	Limit    int
+	Offset   int
 	SafeType string
-	// Extended asks the server to populate SecretsCount.
+	Filter   string
 	Extended bool
 }
 
@@ -145,7 +151,7 @@ func (c *ClientV2) CreateSafeRequest(safe Safe) (*http.Request, error) {
 		return nil, err
 	}
 	req.Header.Add("Content-Type", "application/json")
-	req.Header.Add(v2APIOutgoingHeaderID, v2APIHeaderBeta)
+	req.Header.Add(v2APIOutgoingHeaderID, v2APIHeader)
 	return req, nil
 }
 
@@ -166,41 +172,34 @@ func (c *ClientV2) GetSafeRequest(safeType, name string, extended bool) (*http.R
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Add(v2APIOutgoingHeaderID, v2APIHeaderBeta)
+	req.Header.Add(v2APIOutgoingHeaderID, v2APIHeader)
 	return req, nil
 }
 
 func (c *ClientV2) ListSafesRequest(filter *SafeFilter) (*http.Request, error) {
-	baseURL := c.safesURL()
 	query := url.Values{}
 	if filter != nil {
-		if filter.Limit > 0 {
-			query.Add("limit", fmt.Sprintf("%d", filter.Limit))
-		}
-		if filter.Offset > 0 {
-			query.Add("offset", fmt.Sprintf("%d", filter.Offset))
-		}
+		var expressions []string
 		if filter.SafeType != "" {
 			if strings.ContainsAny(filter.SafeType, " \t\r\n") {
 				return nil, fmt.Errorf("safe type %q must not contain whitespace", filter.SafeType)
 			}
-			query.Add("filter", "safe_type eq "+filter.SafeType)
+			expressions = append(expressions, "safe_type eq "+filter.SafeType)
 		}
+		if filter.Filter != "" {
+			expressions = append(expressions, filter.Filter)
+		}
+		query = v2ListQuery(filter.Limit, filter.Offset, strings.Join(expressions, " and "))
 		if filter.Extended {
 			query.Add("projection", safeExtendedProjection)
 		}
 	}
 
-	requestURL := baseURL
-	if encoded := query.Encode(); encoded != "" {
-		requestURL = fmt.Sprintf("%s?%s", baseURL, encoded)
-	}
-
-	req, err := http.NewRequest(http.MethodGet, requestURL, nil)
+	req, err := http.NewRequest(http.MethodGet, withQuery(c.safesURL(), query), nil)
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Add(v2APIOutgoingHeaderID, v2APIHeaderBeta)
+	req.Header.Add(v2APIOutgoingHeaderID, v2APIHeader)
 	return req, nil
 }
 
@@ -226,7 +225,7 @@ func (c *ClientV2) DeleteSafeRequest(safeType, name string) (*http.Request, erro
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Add(v2APIOutgoingHeaderID, v2APIHeaderBeta)
+	req.Header.Add(v2APIOutgoingHeaderID, v2APIHeader)
 	return req, nil
 }
 
@@ -300,7 +299,7 @@ func (c *ClientV2) safeFieldsRequest(method string, safe Safe) (*http.Request, e
 		return nil, err
 	}
 	req.Header.Add("Content-Type", "application/json")
-	req.Header.Add(v2APIOutgoingHeaderID, v2APIHeaderBeta)
+	req.Header.Add(v2APIOutgoingHeaderID, v2APIHeader)
 	return req, nil
 }
 

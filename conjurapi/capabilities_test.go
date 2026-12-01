@@ -75,6 +75,23 @@ func TestSubmitRequest_Capabilities(t *testing.T) {
 		assert.Equal(t, int32(1), m.infoHits.Load())
 	})
 
+	// Self-Hosted added authenticator replace and annotation delete in 1.29.0,
+	// the version every V2 authenticator call needs.
+	t.Run("self-hosted: authenticator replace and annotation delete follow the authenticators gate", func(t *testing.T) {
+		old := newCapabilityMockServer(t, EnvironmentSH, "1.28.0")
+		_, err := old.client.ReplaceAuthenticator("jwt", "svc", AuthenticatorReplacement{})
+		assert.EqualError(t, err, "Authenticators API is not supported in Idira Secrets Manager versions older than 1.29.0")
+		err = old.client.DeleteAuthenticatorAnnotation("jwt", "svc", "team")
+		assert.EqualError(t, err, "Authenticators API is not supported in Idira Secrets Manager versions older than 1.29.0")
+		assert.Equal(t, int32(0), old.apiHits.Load())
+
+		current := newCapabilityMockServer(t, EnvironmentSH, "1.29.0")
+		_, err = current.client.ReplaceAuthenticator("jwt", "svc", AuthenticatorReplacement{})
+		require.NoError(t, err)
+		require.NoError(t, current.client.DeleteAuthenticatorAnnotation("jwt", "svc", "team"))
+		assert.Equal(t, int32(2), current.apiHits.Load())
+	})
+
 	t.Run("self-hosted with version unavailable: blocked", func(t *testing.T) {
 		m := newCapabilityMockServer(t, EnvironmentSH, "")
 

@@ -76,18 +76,16 @@ func (c *ClientV2) BatchRetrieveSecretsSafe(identifiers []string) (*BatchSecretR
 }
 
 func (c *ClientV2) BatchRetrieveSecretsRequest(identifiers []string) (*http.Request, error) {
-	return c.batchRetrieveSecretsRequest(identifiers, "", v2APIHeaderBeta)
+	return c.batchRetrieveSecretsRequest(identifiers, "")
 }
 
 // BatchRetrieveSecretsSafeRequest builds the BatchRetrieveSecretsSafe request,
-// which asks the server to base64-encode every value. It sends the v2 Accept
-// header: the endpoint is final, and the server logs the beta one as
-// deprecated there.
+// which asks the server to base64-encode every value.
 func (c *ClientV2) BatchRetrieveSecretsSafeRequest(identifiers []string) (*http.Request, error) {
-	return c.batchRetrieveSecretsRequest(identifiers, batchEncodeBase64, v2APIHeader)
+	return c.batchRetrieveSecretsRequest(identifiers, batchEncodeBase64)
 }
 
-func (c *ClientV2) batchRetrieveSecretsRequest(identifiers []string, encodeValues string, accept string) (*http.Request, error) {
+func (c *ClientV2) batchRetrieveSecretsRequest(identifiers []string, encodeValues string) (*http.Request, error) {
 	validatedIDs, err := ValidateSecretIdentifiers(identifiers)
 	if err != nil {
 		return nil, err
@@ -95,7 +93,7 @@ func (c *ClientV2) batchRetrieveSecretsRequest(identifiers []string, encodeValue
 
 	batchRequest := BatchSecretRequest{IDs: validatedIDs, EncodeValues: encodeValues}
 
-	req, err := newV2JSONRequest(http.MethodPost, c.batchSecretsURL(), batchRequest, accept)
+	req, err := newV2JSONRequest(http.MethodPost, c.batchSecretsURL(), batchRequest, v2APIHeader)
 	if err != nil {
 		return nil, fmt.Errorf("Failed to create batch retrieve secrets request: %w", err)
 	}

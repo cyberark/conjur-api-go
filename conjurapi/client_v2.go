@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"net/http"
+	"net/url"
+	"strconv"
 
 	"github.com/cyberark/conjur-api-go/conjurapi/contract"
 	"github.com/cyberark/conjur-api-go/conjurapi/response"
@@ -92,4 +94,30 @@ func newV2RawRequest(method, requestURL string, body []byte, contentType, accept
 	request.Header.Add("Content-Type", contentType)
 	request.Header.Add(v2APIOutgoingHeaderID, acceptHeader)
 	return request, nil
+}
+
+// v2ListQuery holds the paging and filter query of a V2 list route. limit and
+// offset are sent only when positive and filter only when set, so the zero
+// value asks for the server's default page. filter is passed through as is
+// ("<field> <op> <value>", joined with " and "); the server checks it.
+func v2ListQuery(limit, offset int, filter string) url.Values {
+	query := url.Values{}
+	if limit > 0 {
+		query.Add("limit", strconv.Itoa(limit))
+	}
+	if offset > 0 {
+		query.Add("offset", strconv.Itoa(offset))
+	}
+	if filter != "" {
+		query.Add("filter", filter)
+	}
+	return query
+}
+
+// withQuery appends query to baseURL, leaving baseURL alone when it's empty.
+func withQuery(baseURL string, query url.Values) string {
+	if encoded := query.Encode(); encoded != "" {
+		return baseURL + "?" + encoded
+	}
+	return baseURL
 }

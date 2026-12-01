@@ -35,11 +35,11 @@ var annotationKindPrefix = map[AnnotationKind]string{
 }
 
 // annotationKindHeader is the API version header each kind's resource routes
-// use: workloads are on v2, groups and branches still on v2beta.
+// use. All are on the stable v2 header.
 var annotationKindHeader = map[AnnotationKind]string{
 	AnnotationKindWorkload: v2APIHeader,
-	AnnotationKindGroup:    v2APIHeaderBeta,
-	AnnotationKindBranch:   v2APIHeaderBeta,
+	AnnotationKindGroup:    v2APIHeader,
+	AnnotationKindBranch:   v2APIHeader,
 }
 
 // The server's length limits for an annotation, in characters.
@@ -244,7 +244,7 @@ func (c *ClientV2) DeleteAnnotationRequest(kind AnnotationKind, identifier strin
 		return nil, err
 	}
 
-	req.Header.Add(v2APIOutgoingHeaderID, v2APIHeaderBeta)
+	req.Header.Add(v2APIOutgoingHeaderID, v2APIHeader)
 	return req, nil
 }
 

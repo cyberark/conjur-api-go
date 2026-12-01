@@ -76,7 +76,7 @@ func TestClientV2_UpdateAuthenticatorRequest(t *testing.T) {
 		require.NoError(t, err)
 
 		assert.Equal(t, http.MethodPatch, req.Method)
-		assert.Equal(t, v2APIHeaderBeta, req.Header.Get(v2APIOutgoingHeaderID))
+		assert.Equal(t, v2APIHeader, req.Header.Get(v2APIOutgoingHeaderID))
 		assert.Equal(t, "application/json", req.Header.Get("Content-Type"))
 		assert.Equal(t, "localhost/authenticators/jwt/myVendor", req.URL.Path)
 
@@ -167,13 +167,100 @@ func TestClientV2_UpdateAuthenticatorRequest_SelfHosted(t *testing.T) {
 	})
 }
 
+func TestClientV2_ReplaceAuthenticatorRequest(t *testing.T) {
+	client := newV2TestClient(t, "localhost", EnvironmentSaaS)
+
+	t.Run("sends every field", func(t *testing.T) {
+		req, err := client.V2().ReplaceAuthenticatorRequest("jwt", "myVendor", AuthenticatorReplacement{
+			Enabled:     true,
+			Data:        map[string]interface{}{"jwks_uri": "https://example.com/jwks"},
+			Annotations: map[string]string{"team": "qa"},
+		})
+		require.NoError(t, err)
+		assert.Equal(t, http.MethodPut, req.Method)
+		assert.Equal(t, "localhost/authenticators/jwt/myVendor", req.URL.Path)
+		body, _ := io.ReadAll(req.Body)
+		assert.JSONEq(t, `{"enabled":true,"data":{"jwks_uri":"https://example.com/jwks"},"annotations":{"team":"qa"}}`, string(body))
+	})
+
+	// The server clears what's left out. An empty data field would be refused
+	// on aws_iam and gcp, which have no data.
+	t.Run("leaves out nil data and annotations", func(t *testing.T) {
+		req, err := client.V2().ReplaceAuthenticatorRequest("aws_iam", "default", AuthenticatorReplacement{})
+		require.NoError(t, err)
+		body, _ := io.ReadAll(req.Body)
+		assert.JSONEq(t, `{"enabled":false}`, string(body))
+	})
+
+	t.Run("refuses path traversal", func(t *testing.T) {
+		_, err := client.V2().ReplaceAuthenticatorRequest("jwt", "../../branches/data", AuthenticatorReplacement{})
+		assert.ErrorContains(t, err, `must not be empty, ".", or ".."`)
+	})
+
+	t.Run("puts the account in the path on Self-Hosted", func(t *testing.T) {
+		sh := newV2TestClient(t, "localhost", EnvironmentSH)
+		req, err := sh.V2().ReplaceAuthenticatorRequest("jwt", "myVendor", AuthenticatorReplacement{Enabled: true})
+		require.NoError(t, err)
+		assert.Equal(t, "localhost/authenticators/account/jwt/myVendor", req.URL.Path)
+	})
+}
+
+func TestClientV2_DeleteAuthenticatorAnnotationRequest(t *testing.T) {
+	client := newV2TestClient(t, "localhost", EnvironmentSaaS)
+
+	req, err := client.V2().DeleteAuthenticatorAnnotationRequest("jwt", "myVendor", "team")
+	require.NoError(t, err)
+	assert.Equal(t, http.MethodDelete, req.Method)
+	assert.Equal(t, "localhost/authenticators/jwt/myVendor/annotations/team", req.URL.Path)
+
+	// The name is one segment, so a "/" in it can't reach another route.
+	req, err = client.V2().DeleteAuthenticatorAnnotationRequest("gcp", "", "a/b")
+	require.NoError(t, err)
+	assert.Equal(t, "localhost/authenticators/gcp/default/annotations/a%2Fb", req.URL.EscapedPath())
+
+	_, err = client.V2().DeleteAuthenticatorAnnotationRequest("jwt", "myVendor", "")
+	assert.ErrorContains(t, err, "annotation name")
+	_, err = client.V2().DeleteAuthenticatorAnnotationRequest("jwt", "myVendor", "..")
+	assert.ErrorContains(t, err, `must not be empty, ".", or ".."`)
+
+	sh := newV2TestClient(t, "localhost", EnvironmentSH)
+	req, err = sh.V2().DeleteAuthenticatorAnnotationRequest("jwt", "myVendor", "team")
+	require.NoError(t, err)
+	assert.Equal(t, "localhost/authenticators/account/jwt/myVendor/annotations/team", req.URL.Path)
+}
+
+func TestClientV2_ReplaceAndDeleteAnnotation_EndToEnd(t *testing.T) {
+	server, handler := newAuthenticatorMockServer(t)
+	defer server.Close()
+	client := newV2TestClient(t, server.URL, EnvironmentSaaS)
+
+	replaced, err := client.V2().ReplaceAuthenticator("jwt", "myVendor", AuthenticatorReplacement{Annotations: map[string]string{"c": "3"}})
+	require.NoError(t, err)
+	assert.Equal(t, "myVendor", replaced.Name)
+	assert.Equal(t, http.MethodPut, handler.lastMethod)
+	assert.Equal(t, "/authenticators/jwt/myVendor", handler.lastPath)
+
+	err = client.V2().DeleteAuthenticatorAnnotation("jwt", "myVendor", "c")
+	require.NoError(t, err)
+	assert.Equal(t, http.MethodDelete, handler.lastMethod)
+	assert.Equal(t, "/authenticators/jwt/myVendor/annotations/c", handler.lastPath)
+}
+
+func TestClientV2_ListAuthenticatorsRequest_Filter(t *testing.T) {
+	client := newV2TestClient(t, "localhost", EnvironmentSaaS)
+
+	req, err := client.V2().ListAuthenticatorsRequest(&AuthenticatorFilter{Filter: "type eq jwt"})
+	require.NoError(t, err)
+	assert.Equal(t, "type eq jwt", req.URL.Query().Get("filter"))
+}
+
 func TestClientV2_ListAuthenticatorsRequest_Pagination(t *testing.T) {
 	client := newV2TestClient(t, "localhost", EnvironmentSaaS)
 
 	t.Run("no filter has no query", func(t *testing.T) {
 		req, err := client.V2().ListAuthenticatorsRequest(nil)
 		require.NoError(t, err)
-		assert.Equal(t, v2APIHeaderBeta, req.Header.Get(v2APIOutgoingHeaderID))
+		assert.Equal(t, v2APIHeader, req.Header.Get(v2APIOutgoingHeaderID))
 		assert.Empty(t, req.URL.RawQuery)
 	})
 
@@ -297,7 +384,7 @@ func TestClient_SetAuthenticatorEnabled_RoutesToV2OnSaaS(t *testing.T) {
 
 			assert.Equal(t, http.MethodPatch, handler.lastMethod)
 			assert.Equal(t, tc.path, handler.lastPath)
-			assert.Equal(t, v2APIHeaderBeta, handler.lastAccept)
+			assert.Equal(t, v2APIHeader, handler.lastAccept)
 
 			var payload map[string]interface{}
 			require.NoError(t, json.Unmarshal(handler.lastBody, &payload))
@@ -318,7 +405,7 @@ func TestClient_SetAuthenticatorEnabled_RoutesToV1OnSelfHosted(t *testing.T) {
 	// v1 endpoint: PATCH /authn-jwt/<service>/<account>, form-encoded, no v2 header.
 	assert.Equal(t, http.MethodPatch, handler.lastMethod)
 	assert.Equal(t, "/authn-jwt/myVendor/account", handler.lastPath)
-	assert.NotEqual(t, v2APIHeaderBeta, handler.lastAccept)
+	assert.NotEqual(t, v2APIHeader, handler.lastAccept)
 	assert.Contains(t, string(handler.lastBody), "enabled=true")
 }
 
@@ -435,7 +522,7 @@ func TestClientV2_AuthenticatorRequests_EscapePath(t *testing.T) {
 				req, err := build(tc.authenticatorType, tc.authenticatorName)
 				require.NoError(t, err)
 				assert.Equal(t, authenticatorItemMethods[builderName], req.Method)
-				assert.Equal(t, v2APIHeaderBeta, req.Header.Get(v2APIOutgoingHeaderID))
+				assert.Equal(t, v2APIHeader, req.Header.Get(v2APIOutgoingHeaderID))
 				assert.Equal(t, tc.expectedPath, req.URL.EscapedPath())
 				assert.Empty(t, req.URL.RawQuery)
 				assert.Empty(t, req.URL.Fragment)
@@ -455,7 +542,7 @@ func TestClientV2_AuthenticatorRequests_EscapePath(t *testing.T) {
 			req, err := client.V2().CreateAuthenticatorRequest(&AuthenticatorBase{Type: "jwt", Name: "myVendor"})
 			require.NoError(t, err)
 			assert.Equal(t, http.MethodPost, req.Method)
-			assert.Equal(t, v2APIHeaderBeta, req.Header.Get(v2APIOutgoingHeaderID))
+			assert.Equal(t, v2APIHeader, req.Header.Get(v2APIOutgoingHeaderID))
 			assert.Equal(t, "application/json", req.Header.Get("Content-Type"))
 			assert.Equal(t, collection, req.URL.EscapedPath())
 		})
@@ -464,7 +551,7 @@ func TestClientV2_AuthenticatorRequests_EscapePath(t *testing.T) {
 			req, err := client.V2().ListAuthenticatorsRequest(nil)
 			require.NoError(t, err)
 			assert.Equal(t, http.MethodGet, req.Method)
-			assert.Equal(t, v2APIHeaderBeta, req.Header.Get(v2APIOutgoingHeaderID))
+			assert.Equal(t, v2APIHeader, req.Header.Get(v2APIOutgoingHeaderID))
 			assert.Equal(t, collection, req.URL.EscapedPath())
 		})
 	}

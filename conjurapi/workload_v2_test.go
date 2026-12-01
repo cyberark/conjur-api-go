@@ -3,7 +3,6 @@ package conjurapi
 import (
 	"encoding/json"
 	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -36,9 +35,6 @@ func validWorkload() Workload {
 	return Workload{
 		Name:   "testWorkload",
 		Branch: "data",
-		AuthnDescriptors: []AuthnDescriptor{
-			{Type: "authn-jwt", ServiceID: "jwt_service"},
-		},
 	}
 }
 
@@ -64,9 +60,6 @@ func TestCreateWorkloadRequest_MinimalSuccess(t *testing.T) {
 		if workload.Type != "other" {
 			t.Errorf("Unexpected type: %s", workload.Type)
 		}
-		if len(workload.AuthnDescriptors) != 1 || workload.AuthnDescriptors[0].Type != "authn-jwt" || workload.AuthnDescriptors[0].ServiceID != "jwt_service" {
-			t.Errorf("Unexpected authn_descriptors: %+v", workload.AuthnDescriptors)
-		}
 		w.WriteHeader(http.StatusCreated)
 	}))
 	defer ts.Close()
@@ -86,140 +79,58 @@ func TestCreateWorkloadRequest_MinimalSuccess(t *testing.T) {
 	}
 }
 
-// TestCreateWorkloadRequest_OmitsServerSuppliedFields pins the create body
-// against the server-supplied attributes Workload carries for GetWorkload's
-// benefit (authentication_source, identity_source, created_at). They are
-// omitempty, so a workload a caller builds must still marshal to exactly the
-// body it did before those fields existed.
+// TestCreateWorkloadRequest_OmitsServerSuppliedFields pins the create body to
+// the published API's create fields: the server-set identity_source and
+// created_at that Workload carries for the read calls are never sent, even
+// when a read-back Workload is passed in.
 func TestCreateWorkloadRequest_OmitsServerSuppliedFields(t *testing.T) {
 	c := newTestClient("http://conjur.test")
 
-	req, err := c.V2().CreateWorkloadRequest(validWorkload())
-	require.NoError(t, err)
+	readBack := validWorkload()
+	readBack.IdentitySource = "sms"
+	readBack.CreatedAt = "2026-08-31T07:44:09.424+00:00"
+	for _, workload := range []Workload{validWorkload(), readBack} {
+		req, err := c.V2().CreateWorkloadRequest(workload)
+		require.NoError(t, err)
 
-	body, _ := io.ReadAll(req.Body)
-	assert.JSONEq(t, `{
-		"name": "testWorkload",
-		"branch": "data",
-		"type": "other",
-		"authn_descriptors": [{"type":"authn-jwt","service_id":"jwt_service"}]
-	}`, string(body))
+		body, _ := io.ReadAll(req.Body)
+		assert.JSONEq(t, `{
+			"name": "testWorkload",
+			"branch": "data",
+			"type": "other"
+		}`, string(body))
+	}
 }
 
-func TestCreateWorkloadRequest_JenkinsJWTWithAnnotationsSuccess(t *testing.T) {
+func TestCreateWorkloadRequest_KubernetesWithAnnotationsSuccess(t *testing.T) {
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		var workload Workload
 		if err := json.Unmarshal(body, &workload); err != nil {
 			t.Errorf("Unmarshal error: %s body=%s", err, string(body))
 		}
-		if workload.Name != "jenkins-ci-workload" {
+		if workload.Name != "k8s-workload" {
 			t.Errorf("Unexpected name: %s", workload.Name)
 		}
-		if workload.Type != "Jenkins" {
-			t.Errorf("Unexpected type: %s", workload.Type)
-		}
-		if workload.Owner == nil || workload.Owner.Kind != "user" || workload.Owner.Id != "e2e_test@cyberark.com" {
-			t.Errorf("Unexpected owner: %+v", workload.Owner)
+		if workload.Type != "kubernetes" || workload.Subtype != "eks" {
+			t.Errorf("Unexpected type/subtype: %s/%s", workload.Type, workload.Subtype)
 		}
 		expectedAnn := map[string]string{"my_devops_team": "CI_CD"}
 		if !reflect.DeepEqual(workload.Annotations, expectedAnn) {
 			t.Errorf("Unexpected annotations. got=%s want=%s", workload.Annotations, expectedAnn)
 		}
-		if len(workload.AuthnDescriptors) != 1 {
-			t.Errorf("Expected 1 authn descriptor, got %d", len(workload.AuthnDescriptors))
-		}
-		ad := workload.AuthnDescriptors[0]
-		if ad.Type != "authn-jwt" || ad.ServiceID != "jwt_service" {
-			t.Errorf("Unexpected authn descriptor: %+v", ad)
-		}
-		if ad.Data == nil || ad.Data["jenkins_task_noun"] != "Build" ||
-			ad.Data["jenkins_pronoun"] != "CC" ||
-			ad.Data["jenkins_parent_full_name"] != "/main" {
-			t.Errorf("Unexpected claims: %+v", ad.Data)
-		}
 		w.WriteHeader(http.StatusCreated)
 	}))
 	defer ts.Close()
 
 	c := newTestClient(ts.URL)
 	workloadData := Workload{
-		Name:   "jenkins-ci-workload",
-		Branch: "data",
-		Type:   "Jenkins",
-		Owner: &Owner{
-			Kind: "user",
-			Id:   "e2e_test@cyberark.com",
-		},
+		Name:    "k8s-workload",
+		Branch:  "data",
+		Type:    "kubernetes",
+		Subtype: "eks",
 		Annotations: map[string]string{
 			"my_devops_team": "CI_CD",
-		},
-		AuthnDescriptors: []AuthnDescriptor{
-			{
-				Type:      "authn-jwt",
-				ServiceID: "jwt_service",
-				Data: map[string]any{
-					"jenkins_task_noun":        "Build",
-					"jenkins_pronoun":          "CC",
-					"jenkins_parent_full_name": "/main",
-				},
-			},
-		},
-	}
-
-	req, err := c.V2().CreateWorkloadRequest(workloadData)
-	if err != nil {
-		t.Errorf("Error Test failed %s", err)
-	}
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Errorf("Request error: %s", err)
-	}
-	if resp.StatusCode != http.StatusCreated {
-		t.Errorf("Expected 201, got %d", resp.StatusCode)
-	}
-}
-
-func TestCreateWorkloadRequest_ApiKeyRestrictedIPsSuccess(t *testing.T) {
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, _ := io.ReadAll(r.Body)
-		var workload Workload
-		if err := json.Unmarshal(body, &workload); err != nil {
-			t.Errorf("Unmarshal error: %s body=%s", err, string(body))
-		}
-		if workload.Name != "api-key-client" {
-			t.Errorf("Unexpected name: %s", workload.Name)
-		}
-		if workload.Branch != "data/us-east1/test" {
-			t.Errorf("Unexpected branch: %s", workload.Branch)
-		}
-		if len(workload.RestrictedTo) != 2 || workload.RestrictedTo[0] != "1.2.4.5" || workload.RestrictedTo[1] != "10.20.30.10" {
-			t.Errorf("Unexpected restricted_to: %s", workload.RestrictedTo)
-		}
-		if len(workload.AuthnDescriptors) != 1 || workload.AuthnDescriptors[0].Type != "authn_api_key" {
-			t.Errorf("Unexpected authn_descriptors: %+v", workload.AuthnDescriptors)
-		}
-		if workload.Owner == nil || workload.Owner.Id != "e2e_test@cyberark.com" {
-			t.Errorf("Unexpected owner: %+v", workload.Owner)
-		}
-		if workload.Type != "other" {
-			t.Errorf("Unexpected type: %s", workload.Type)
-		}
-		w.WriteHeader(http.StatusCreated)
-	}))
-	defer ts.Close()
-
-	c := newTestClient(ts.URL)
-	workloadData := Workload{
-		Name:   "api-key-client",
-		Branch: "data/us-east1/test",
-		Owner: &Owner{
-			Kind: "user",
-			Id:   "e2e_test@cyberark.com",
-		},
-		RestrictedTo: []string{"1.2.4.5", "10.20.30.10"},
-		AuthnDescriptors: []AuthnDescriptor{
-			{Type: "authn_api_key"},
 		},
 	}
 
@@ -266,46 +177,6 @@ func TestCreateWorkloadRequest_MissingBranchValidationError422(t *testing.T) {
 	}
 }
 
-// TestCreateWorkloadRequest_AuthnDescriptorValidationErrors covers the
-// authn_descriptors checks that live in CreateWorkloadRequest itself (as
-// opposed to Workload.Validate): at least one descriptor is required, and
-// every descriptor must carry a type.
-func TestCreateWorkloadRequest_AuthnDescriptorValidationErrors(t *testing.T) {
-	c := newTestClient("http://conjur.test")
-
-	cases := []struct {
-		name        string
-		mutate      func(w *Workload)
-		wantMessage string
-	}{
-		{
-			name:        "no descriptors",
-			mutate:      func(w *Workload) { w.AuthnDescriptors = nil },
-			wantMessage: "at least one authenticator",
-		},
-		{
-			name:        "descriptor missing type",
-			mutate:      func(w *Workload) { w.AuthnDescriptors[0].Type = "" },
-			wantMessage: "authn_descriptors[0] missing type",
-		},
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			workload := validWorkload()
-			tc.mutate(&workload)
-
-			_, err := c.V2().CreateWorkloadRequest(workload)
-			if err == nil {
-				t.Fatalf("Expected error, got nil")
-			}
-			if !strings.Contains(err.Error(), tc.wantMessage) {
-				t.Errorf("Expected error to mention %q, got %s", tc.wantMessage, err)
-			}
-		})
-	}
-}
-
 func TestCreateWorkloadRequest_DuplicateWorkload409(t *testing.T) {
 	created := map[string]bool{}
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -348,40 +219,6 @@ func TestCreateWorkloadRequest_DuplicateWorkload409(t *testing.T) {
 	}
 	if resp2.StatusCode != http.StatusConflict {
 		t.Errorf("Expected 409, got %d", resp2.StatusCode)
-	}
-}
-
-func TestCreateWorkloadRequest_MalformedIPs422(t *testing.T) {
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, _ := io.ReadAll(r.Body)
-		var workload Workload
-		_ = json.Unmarshal(body, &workload)
-		for _, ip := range workload.RestrictedTo {
-			parsed := net.ParseIP(ip)
-			if parsed == nil {
-				w.WriteHeader(http.StatusUnprocessableEntity)
-				return
-			}
-		}
-		w.WriteHeader(http.StatusCreated)
-	}))
-	defer ts.Close()
-
-	c := newTestClient(ts.URL)
-
-	workload := validWorkload()
-	workload.RestrictedTo = []string{"1.2.3.999", "10.0.0.1"}
-
-	req, err := c.V2().CreateWorkloadRequest(workload)
-	if err != nil {
-		t.Errorf("Error Test failed %s", err)
-	}
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Errorf("Request failed: %s", err)
-	}
-	if resp.StatusCode != http.StatusUnprocessableEntity {
-		t.Errorf("Expected 422, got %d", resp.StatusCode)
 	}
 }
 
@@ -482,6 +319,15 @@ func workloadRequestBuilders(c *Client) map[string]func(string) (*http.Request, 
 		},
 		"ListAuthnDescriptorsRequest": func(id string) (*http.Request, error) {
 			return c.V2().ListAuthnDescriptorsRequest(id)
+		},
+		"AddAuthnDescriptorRequest": func(id string) (*http.Request, error) {
+			return c.V2().AddAuthnDescriptorRequest(id, AuthnDescriptor{Type: "api_key"})
+		},
+		"GetAuthnDescriptorRequest": func(id string) (*http.Request, error) {
+			return c.V2().GetAuthnDescriptorRequest(id, AuthnDescriptor{Type: "api_key"})
+		},
+		"ReplaceAuthnDescriptorRequest": func(id string) (*http.Request, error) {
+			return c.V2().ReplaceAuthnDescriptorRequest(id, AuthnDescriptor{Type: "gcp", ServiceID: "default", Data: map[string]any{"project_id": "p"}})
 		},
 	}
 }
@@ -690,6 +536,15 @@ func TestNewWorkloadEndpoints_AcceptHeader(t *testing.T) {
 		{"ListAuthnDescriptorsRequest", func() (*http.Request, error) {
 			return c.V2().ListAuthnDescriptorsRequest(identifier)
 		}},
+		{"AddAuthnDescriptorRequest", func() (*http.Request, error) {
+			return c.V2().AddAuthnDescriptorRequest(identifier, AuthnDescriptor{Type: "api_key"})
+		}},
+		{"GetAuthnDescriptorRequest", func() (*http.Request, error) {
+			return c.V2().GetAuthnDescriptorRequest(identifier, AuthnDescriptor{Type: "api_key"})
+		}},
+		{"ReplaceAuthnDescriptorRequest", func() (*http.Request, error) {
+			return c.V2().ReplaceAuthnDescriptorRequest(identifier, AuthnDescriptor{Type: "gcp", ServiceID: "default", Data: map[string]any{"project_id": "p"}})
+		}},
 	}
 
 	for _, tc := range cases {
@@ -728,75 +583,15 @@ func TestUpdateWorkloadRequest_EndpointAndBody(t *testing.T) {
 	assert.JSONEq(t, `{"annotations":{"team":"devops-updated"}}`, string(body))
 }
 
-// TestUpdateWorkloadRequest_AuthnDescriptorsBody asserts that PATCHing
-// authn_descriptors sends the whole array as-is:
-// the caller is expected to resend the full desired list,
-// and the server replaces the array wholesale rather than
-// merging per element.
-func TestUpdateWorkloadRequest_AuthnDescriptorsBody(t *testing.T) {
+// TestUpdateWorkloadRequest_EmptyFields asserts that an empty update is sent as
+// an empty object rather than refused.
+func TestUpdateWorkloadRequest_EmptyFields(t *testing.T) {
 	c := newTestClient("http://conjur.test")
 
-	req, err := c.V2().UpdateWorkloadRequest("data/w", WorkloadFields{
-		AuthnDescriptors: []AuthnDescriptor{{Type: "api_key"}},
-	})
-	if err != nil {
-		t.Fatalf("unexpected error: %s", err)
-	}
+	req, err := c.V2().UpdateWorkloadRequest("data/w", WorkloadFields{})
+	require.NoError(t, err, "an empty update is a no-op, not an error")
 	body, _ := io.ReadAll(req.Body)
-	assert.JSONEq(t, `{"authn_descriptors":[{"type":"api_key"}]}`, string(body))
-}
-
-// TestUpdateWorkloadRequest_AuthnDescriptorsOptional asserts that a nil
-// authn_descriptors array is a no-op on PATCH rather than an error, unlike
-// create, which requires at least one descriptor.
-func TestUpdateWorkloadRequest_AuthnDescriptorsOptional(t *testing.T) {
-	c := newTestClient("http://conjur.test")
-
-	_, err := c.V2().UpdateWorkloadRequest("data/w", WorkloadFields{})
-	require.NoError(t, err, "nil authn_descriptors should be a no-op, not an error")
-}
-
-// TestUpdateWorkloadRequest_RestrictedTo pins the reason RestrictedTo is a
-// pointer: the three states have to be three different request bodies. Unset
-// means "leave the server's restrictions alone", an empty slice means "remove
-// them all", and the server distinguishes those - it clears on [] and rejects
-// null with a 422, so a plain []string with omitempty could only ever express
-// one of the two.
-func TestUpdateWorkloadRequest_RestrictedTo(t *testing.T) {
-	c := newTestClient("http://conjur.test")
-
-	tests := []struct {
-		name         string
-		restrictedTo *[]string
-		expectedBody string
-	}{
-		{
-			name:         "unset omits the attribute",
-			restrictedTo: nil,
-			expectedBody: `{}`,
-		},
-		{
-			name:         "empty slice sends an empty array, clearing the restrictions",
-			restrictedTo: &[]string{},
-			expectedBody: `{"restricted_to":[]}`,
-		},
-		{
-			name:         "entries replace the restrictions",
-			restrictedTo: &[]string{"1.2.3.4", "10.0.0.0/8"},
-			expectedBody: `{"restricted_to":["1.2.3.4","10.0.0.0/8"]}`,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			req, err := c.V2().UpdateWorkloadRequest("data/w", WorkloadFields{RestrictedTo: tt.restrictedTo})
-			require.NoError(t, err)
-
-			body, err := io.ReadAll(req.Body)
-			require.NoError(t, err)
-			assert.JSONEq(t, tt.expectedBody, string(body))
-		})
-	}
+	assert.JSONEq(t, `{}`, string(body))
 }
 
 func TestUpdateAuthnDescriptorRequest_EndpointAndBody(t *testing.T) {
@@ -938,10 +733,10 @@ func TestDeleteWorkloadRequest_Forbidden403(t *testing.T) {
 // IsSaaS gate or in response handling.
 
 // getWorkloadResponseBody is a GET /workloads/<identifier> response body copied
-// from a live Conjur Cloud tenant: the server adds authentication_source,
-// identity_source and created_at to what was sent on create, returns
-// annotations as {} rather than omitting it, and exposes the api_key
-// descriptor's live API key as its data.
+// from a live Conjur Cloud tenant: the server adds identity_source and
+// created_at to what was sent on create and returns annotations as {} rather
+// than omitting it. It also still sends authentication_source and the authn
+// descriptors, which the published API doesn't list; Workload leaves them out.
 const getWorkloadResponseBody = `{
   "name": "scratch-workload",
   "branch": "data/test",
@@ -991,21 +786,8 @@ func TestGetWorkload_EndToEnd(t *testing.T) {
 
 	// The server-supplied attributes are the reason GetWorkload exists: none of
 	// them can be known from the create request alone.
-	assert.Equal(t, "any", workload.AuthenticationSource)
 	assert.Equal(t, "sms", workload.IdentitySource)
 	assert.Equal(t, "2026-08-31T07:44:09.424+00:00", workload.CreatedAt)
-
-	require.Len(t, workload.AuthnDescriptors, 2)
-	jwtDescriptor := workload.AuthnDescriptors[0]
-	assert.Equal(t, "jwt", jwtDescriptor.Type)
-	assert.Equal(t, "scratch-workload-jwt", jwtDescriptor.ServiceID)
-	assert.Equal(t, map[string]any{"aud": "a1", "sub": "v1"}, jwtDescriptor.Data)
-
-	// An api_key descriptor has no service_id, and its data is the live API key.
-	apiKeyDescriptor := workload.AuthnDescriptors[1]
-	assert.Equal(t, "api_key", apiKeyDescriptor.Type)
-	assert.Empty(t, apiKeyDescriptor.ServiceID)
-	assert.Equal(t, map[string]any{"value": "2wq7pt1v9y4qz3f1h8kbv0"}, apiKeyDescriptor.Data)
 }
 
 // TestGetWorkload_IdentifierEncodingEndToEnd asserts that the path the server
@@ -1145,7 +927,7 @@ func TestWorkloadWrappers_PropagateRequestBuildErrors(t *testing.T) {
 			return err
 		}},
 		{"ReplaceWorkload", "Workload ID", func() error {
-			_, err := c.V2().ReplaceWorkload("", WorkloadFields{AuthnDescriptors: []AuthnDescriptor{{Type: "api_key"}}})
+			_, err := c.V2().ReplaceWorkload("", WorkloadFields{Annotations: map[string]string{"team": "witchers"}})
 			return err
 		}},
 		{"DeleteAuthnDescriptor", "service ID", func() error {
@@ -1243,13 +1025,25 @@ func TestWorkloadWrapperMethods_RejectNonSaaS(t *testing.T) {
 		}},
 		{"ListWorkloads", func() error { _, err := c.V2().ListWorkloads(nil); return err }},
 		{"ReplaceWorkload", func() error {
-			_, err := c.V2().ReplaceWorkload("data/w", WorkloadFields{AuthnDescriptors: []AuthnDescriptor{{Type: "api_key"}}})
+			_, err := c.V2().ReplaceWorkload("data/w", WorkloadFields{Annotations: map[string]string{"team": "witchers"}})
 			return err
 		}},
 		{"DeleteAuthnDescriptor", func() error {
 			return c.V2().DeleteAuthnDescriptor("data/w", AuthnDescriptor{Type: "jwt", ServiceID: "svc"})
 		}},
 		{"ListAuthnDescriptors", func() error { _, err := c.V2().ListAuthnDescriptors("data/w"); return err }},
+		{"AddAuthnDescriptor", func() error {
+			_, err := c.V2().AddAuthnDescriptor("data/w", AuthnDescriptor{Type: "api_key"})
+			return err
+		}},
+		{"GetAuthnDescriptor", func() error {
+			_, err := c.V2().GetAuthnDescriptor("data/w", AuthnDescriptor{Type: "api_key"})
+			return err
+		}},
+		{"ReplaceAuthnDescriptor", func() error {
+			_, err := c.V2().ReplaceAuthnDescriptor("data/w", AuthnDescriptor{Type: "gcp", ServiceID: "default", Data: map[string]any{"project_id": "p"}})
+			return err
+		}},
 	}
 
 	for _, tc := range cases {
@@ -1306,14 +1100,14 @@ func TestClientV2_WorkloadEndpointsNotSupportedOnPrem(t *testing.T) {
 }
 
 // TestClientV2_WorkloadLifecycle exercises the workload v2 methods against a
-// real Conjur Cloud (SaaS) instance: create, bulk PATCH, and delete.
+// real Conjur Cloud (SaaS) instance: create, PATCH, and delete.
 //
-// This only uses api_key descriptors. Data-bearing descriptor types (jwt,
-// gcp, azure, certificate) require a real, already-configured authenticator
+// This only uses an api_key descriptor. Data-bearing descriptor types (jwt,
+// azure, certificate) require a real, already-configured authenticator
 // service matching the descriptor's service_id, which this test doesn't
-// provision; that coverage (single-descriptor PATCH, and bulk PATCH removing
-// a data-bearing descriptor) lives in the mocked tests instead
-// (TestUpdateAuthnDescriptorRequest_*, TestUpdateAuthnDescriptor_EndToEnd).
+// provision; TestClientV2_WorkloadAuthnDescriptors covers gcp, and the mocked
+// tests cover the rest (TestUpdateAuthnDescriptorRequest_*,
+// TestUpdateAuthnDescriptor_EndToEnd).
 func TestClientV2_WorkloadLifecycle(t *testing.T) {
 	utils, err := NewTestUtils(&Config{})
 	require.NoError(t, err)
@@ -1333,16 +1127,13 @@ func TestClientV2_WorkloadLifecycle(t *testing.T) {
 	// Leftovers from an interrupted run would fail the create.
 	_, _ = conjur.DeleteWorkload(identifier)
 
-	_, err = conjur.CreateWorkload(Workload{
+	createTestWorkloadWithAPIKey(t, conjur, Workload{
 		Branch: branch,
 		Name:   workloadName,
 		Annotations: map[string]string{
 			"team": "api-go-tests",
 		},
-		RestrictedTo:     []string{"127.0.0.1"},
-		AuthnDescriptors: []AuthnDescriptor{{Type: "api_key"}},
 	})
-	require.NoError(t, err)
 
 	// Only fires if the delete subtest below didn't run (an earlier subtest
 	// failed, or the test was interrupted).
@@ -1363,7 +1154,6 @@ func TestClientV2_WorkloadLifecycle(t *testing.T) {
 		assert.Equal(t, branch, read.Branch)
 		assert.Equal(t, "api-go-tests", read.Annotations["team"])
 		// Only the server can supply these, which is the point of the read.
-		assert.NotEmpty(t, read.AuthenticationSource)
 		assert.NotEmpty(t, read.IdentitySource)
 		assert.NotEmpty(t, read.CreatedAt)
 	})
@@ -1375,8 +1165,6 @@ func TestClientV2_WorkloadLifecycle(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, "added-by-patch", updated.Annotations["extra"])
 		assert.Equal(t, "api-go-tests", updated.Annotations["team"], "PATCH must not clear an attribute it didn't mention")
-		// The server normalizes bare IPs to CIDR notation.
-		assert.Equal(t, []string{"127.0.0.1/32"}, updated.RestrictedTo)
 	})
 
 	t.Run("delete workload", func(t *testing.T) {
@@ -1408,8 +1196,7 @@ func TestReplaceWorkloadRequest_PutEndpoint(t *testing.T) {
 	c := newTestClient("http://conjur.test")
 
 	req, err := c.V2().ReplaceWorkloadRequest("data/apps/my-workload", WorkloadFields{
-		Annotations:      map[string]string{"team": "witchers"},
-		AuthnDescriptors: []AuthnDescriptor{{Type: "api_key"}},
+		Annotations: map[string]string{"team": "witchers"},
 	})
 	require.NoError(t, err)
 	assert.Equal(t, http.MethodPut, req.Method)
@@ -1428,17 +1215,28 @@ func TestReplaceWorkloadRequest_PutEndpoint(t *testing.T) {
 		assert.Falsef(t, present, "ReplaceWorkloadRequest must not send read-only field %q", k)
 	}
 
-	_, err = c.V2().ReplaceWorkloadRequest("", WorkloadFields{AuthnDescriptors: []AuthnDescriptor{{Type: "api_key"}}})
+	_, err = c.V2().ReplaceWorkloadRequest("", WorkloadFields{Annotations: map[string]string{"team": "witchers"}})
 	assert.ErrorContains(t, err, "Workload ID")
 
-	// The server rejects a PUT without descriptors, so it fails before it is
-	// sent, as in CreateWorkloadRequest.
-	for _, descriptors := range [][]AuthnDescriptor{nil, {}} {
-		_, err = c.V2().ReplaceWorkloadRequest("data/apps/my-workload", WorkloadFields{
-			Annotations:      map[string]string{"team": "witchers"},
-			AuthnDescriptors: descriptors,
-		})
-		assert.ErrorContains(t, err, "at least one authenticator")
+	// Authn descriptors aren't part of WorkloadFields: they have their own
+	// calls, and the server keeps a workload's on PUT.
+	assert.NotContains(t, sent, "authn_descriptors")
+}
+
+// TestCreateWorkloadRequest_SubtypeOnlyWhenSet checks subtype is sent when set
+// and left out otherwise, for the server to default (openshift on kubernetes)
+// or to refuse on other types.
+func TestCreateWorkloadRequest_SubtypeOnlyWhenSet(t *testing.T) {
+	c := newTestClient("http://conjur.test")
+
+	for subtype, want := range map[string]string{"": `{"name":"testWorkload","branch":"data","type":"kubernetes"}`, "aks": `{"name":"testWorkload","branch":"data","type":"kubernetes","subtype":"aks"}`} {
+		workload := validWorkload()
+		workload.Type, workload.Subtype = "kubernetes", subtype
+
+		req, err := c.V2().CreateWorkloadRequest(workload)
+		require.NoError(t, err)
+		body, _ := io.ReadAll(req.Body)
+		assert.JSONEq(t, want, string(body))
 	}
 }
 
@@ -1526,24 +1324,22 @@ func TestReplaceWorkload_EndToEnd(t *testing.T) {
 		if err := json.Unmarshal(body, &sent); err != nil {
 			t.Errorf("request body is not JSON: %s", err)
 		}
-		for _, k := range []string{"annotations", "authn_descriptors"} {
-			if _, ok := sent[k]; !ok {
-				t.Errorf("request body has no %q: %s", k, body)
-			}
+		if _, ok := sent["annotations"]; !ok {
+			t.Errorf("request body has no annotations: %s", body)
+		}
+		if _, ok := sent["authn_descriptors"]; ok {
+			t.Errorf("request body must not carry authn_descriptors: %s", body)
 		}
 		w.WriteHeader(http.StatusOK)
-		w.Write([]byte(`{"name":"w","branch":"data","annotations":{"team":"devops"},"authn_descriptors":[{"type":"api_key"}]}`))
+		w.Write([]byte(`{"name":"w","branch":"data","annotations":{"team":"devops"}}`))
 	})
 
 	workload, err := c.V2().ReplaceWorkload("data/w", WorkloadFields{
-		Annotations:      map[string]string{"team": "devops"},
-		AuthnDescriptors: []AuthnDescriptor{{Type: "api_key"}},
+		Annotations: map[string]string{"team": "devops"},
 	})
 	require.NoError(t, err)
 	assert.Equal(t, "w", workload.Name)
 	assert.Equal(t, map[string]string{"team": "devops"}, workload.Annotations)
-	require.Len(t, workload.AuthnDescriptors, 1)
-	assert.Equal(t, "api_key", workload.AuthnDescriptors[0].Type)
 }
 
 func TestReplaceWorkload_ErrorResponse(t *testing.T) {
@@ -1551,7 +1347,7 @@ func TestReplaceWorkload_ErrorResponse(t *testing.T) {
 		w.WriteHeader(http.StatusUnprocessableEntity)
 	})
 
-	workload, err := c.V2().ReplaceWorkload("data/w", WorkloadFields{AuthnDescriptors: []AuthnDescriptor{{Type: "api_key"}}})
+	workload, err := c.V2().ReplaceWorkload("data/w", WorkloadFields{Annotations: map[string]string{"team": "witchers"}})
 	require.Error(t, err)
 	assert.Nil(t, workload)
 }
@@ -1612,6 +1408,146 @@ func TestListAuthnDescriptors_NotFound404(t *testing.T) {
 	list, err := c.V2().ListAuthnDescriptors("data/test/no-such-workload")
 	requireWorkloadStatus(t, err, http.StatusNotFound)
 	assert.Nil(t, list)
+}
+
+func TestAddAuthnDescriptorRequest_EndpointAndBody(t *testing.T) {
+	c := newTestClient("http://conjur.test")
+
+	req, err := c.V2().AddAuthnDescriptorRequest("data/apps/my-workload", AuthnDescriptor{
+		Type: "jwt", ServiceID: "prod", Data: map[string]any{"sub": "app"},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, http.MethodPost, req.Method)
+	assert.Equal(t, "/workloads/data%2Fapps%2Fmy-workload/authn-descriptors", req.URL.EscapedPath())
+	body, _ := io.ReadAll(req.Body)
+	assert.JSONEq(t, `{"type":"jwt","service_id":"prod","data":{"sub":"app"}}`, string(body))
+
+	req, err = c.V2().AddAuthnDescriptorRequest("data/apps/my-workload", AuthnDescriptor{Type: "api_key"})
+	require.NoError(t, err)
+	body, _ = io.ReadAll(req.Body)
+	assert.JSONEq(t, `{"type":"api_key"}`, string(body))
+}
+
+func TestAddAuthnDescriptorRequest_Validation(t *testing.T) {
+	c := newTestClient("http://conjur.test")
+
+	_, err := c.V2().AddAuthnDescriptorRequest("data/w", AuthnDescriptor{ServiceID: "prod"})
+	assert.ErrorContains(t, err, "type")
+	_, err = c.V2().AddAuthnDescriptorRequest("data/w", AuthnDescriptor{Type: "jwt"})
+	assert.ErrorContains(t, err, "service ID")
+	_, err = c.V2().AddAuthnDescriptorRequest("data/w", AuthnDescriptor{Type: "api_key", ServiceID: "leftover"})
+	assert.ErrorContains(t, err, "Must not specify a service ID for an api_key")
+}
+
+func TestAddAuthnDescriptor_EndToEnd(t *testing.T) {
+	c := newWorkloadMockServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			t.Errorf("Expected POST, got %s", r.Method)
+		}
+		wantPath := "/workloads/data/w/authn-descriptors"
+		if r.URL.Path != wantPath {
+			t.Errorf("Unexpected path: %s, want %s", r.URL.Path, wantPath)
+		}
+		w.WriteHeader(http.StatusCreated)
+		w.Write([]byte(`{"type":"api_key","data":{"value":"generated-key"}}`))
+	})
+
+	descriptor, err := c.V2().AddAuthnDescriptor("data/w", AuthnDescriptor{Type: "api_key"})
+	require.NoError(t, err)
+	assert.Equal(t, "api_key", descriptor.Type)
+	assert.Equal(t, "generated-key", descriptor.Data["value"], "the add response is the only one with the API key")
+}
+
+func TestAddAuthnDescriptor_Conflict409(t *testing.T) {
+	c := newWorkloadMockServer(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusConflict)
+		w.Write([]byte(`{"error":{"code":"conflict","message":"Authn-descriptor 'data/w/api_key' already exists"}}`))
+	})
+
+	descriptor, err := c.V2().AddAuthnDescriptor("data/w", AuthnDescriptor{Type: "api_key"})
+	requireWorkloadStatus(t, err, http.StatusConflict)
+	assert.Nil(t, descriptor)
+}
+
+func TestGetAuthnDescriptorRequest_Endpoint(t *testing.T) {
+	c := newTestClient("http://conjur.test")
+
+	req, err := c.V2().GetAuthnDescriptorRequest("data/apps/my-workload", AuthnDescriptor{Type: "jwt", ServiceID: "prod"})
+	require.NoError(t, err)
+	assert.Equal(t, http.MethodGet, req.Method)
+	assert.Equal(t, "/workloads/data%2Fapps%2Fmy-workload/authn-descriptors/jwt/prod", req.URL.EscapedPath())
+	assert.Nil(t, req.Body)
+
+	req, err = c.V2().GetAuthnDescriptorRequest("data/apps/my-workload", AuthnDescriptor{Type: "api_key"})
+	require.NoError(t, err)
+	assert.Equal(t, "/workloads/data%2Fapps%2Fmy-workload/authn-descriptors/api_key", req.URL.EscapedPath())
+
+	_, err = c.V2().GetAuthnDescriptorRequest("data/w", AuthnDescriptor{Type: "jwt"})
+	assert.ErrorContains(t, err, "service ID")
+}
+
+func TestGetAuthnDescriptor_EndToEnd(t *testing.T) {
+	c := newWorkloadMockServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			t.Errorf("Expected GET, got %s", r.Method)
+		}
+		wantPath := "/workloads/data/w/authn-descriptors/gcp/default"
+		if r.URL.Path != wantPath {
+			t.Errorf("Unexpected path: %s, want %s", r.URL.Path, wantPath)
+		}
+		w.WriteHeader(http.StatusOK)
+		w.Write([]byte(`{"type":"gcp","service_id":"default","data":{"project_id":"p"}}`))
+	})
+
+	descriptor, err := c.V2().GetAuthnDescriptor("data/w", AuthnDescriptor{Type: "gcp", ServiceID: "default"})
+	require.NoError(t, err)
+	assert.Equal(t, AuthnDescriptor{Type: "gcp", ServiceID: "default", Data: map[string]any{"project_id": "p"}}, *descriptor)
+}
+
+func TestReplaceAuthnDescriptorRequest_EndpointAndBody(t *testing.T) {
+	c := newTestClient("http://conjur.test")
+
+	req, err := c.V2().ReplaceAuthnDescriptorRequest("data/apps/my-workload", AuthnDescriptor{
+		Type: "gcp", ServiceID: "default", Data: map[string]any{"instance_name": "vm"},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, http.MethodPut, req.Method)
+	assert.Equal(t, "/workloads/data%2Fapps%2Fmy-workload/authn-descriptors/gcp/default", req.URL.EscapedPath())
+	body, _ := io.ReadAll(req.Body)
+	assert.JSONEq(t, `{"instance_name":"vm"}`, string(body), "only the data is sent")
+
+	// A nil data map replaces the data with an empty one, rather than sending null.
+	req, err = c.V2().ReplaceAuthnDescriptorRequest("data/w", AuthnDescriptor{Type: "jwt", ServiceID: "prod"})
+	require.NoError(t, err)
+	body, _ = io.ReadAll(req.Body)
+	assert.JSONEq(t, `{}`, string(body))
+}
+
+func TestReplaceAuthnDescriptor_EndToEnd(t *testing.T) {
+	c := newWorkloadMockServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPut {
+			t.Errorf("Expected PUT, got %s", r.Method)
+		}
+		w.WriteHeader(http.StatusOK)
+		w.Write([]byte(`{"type":"gcp","service_id":"default","data":{"instance_name":"vm"}}`))
+	})
+
+	descriptor, err := c.V2().ReplaceAuthnDescriptor("data/w", AuthnDescriptor{
+		Type: "gcp", ServiceID: "default", Data: map[string]any{"instance_name": "vm"},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, map[string]any{"instance_name": "vm"}, descriptor.Data)
+}
+
+func TestListWorkloadsRequest_Filter(t *testing.T) {
+	c := newTestClient("http://conjur.test")
+
+	req, err := c.V2().ListWorkloadsRequest(&WorkloadFilter{Limit: 5, Filter: "type eq kubernetes and name startswith app"})
+	require.NoError(t, err)
+	assert.Equal(t, "5", req.URL.Query().Get("limit"))
+	assert.Equal(t, "type eq kubernetes and name startswith app", req.URL.Query().Get("filter"))
+	_, hasOffset := req.URL.Query()["offset"]
+	assert.False(t, hasOffset, "a zero offset isn't sent")
 }
 
 func TestDeleteAuthnDescriptor_ErrorResponse(t *testing.T) {

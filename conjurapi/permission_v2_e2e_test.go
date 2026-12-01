@@ -57,12 +57,7 @@ func newTestPermissionTargets(t *testing.T) (conjur *ClientV2, branch string, ta
 		require.NoError(t, err, "create the test group %s", group)
 	}
 	for _, workload := range []string{"wl-target", "wl-grantee"} {
-		_, err = conjur.CreateWorkload(Workload{
-			Branch:           branch,
-			Name:             workload,
-			AuthnDescriptors: []AuthnDescriptor{{Type: "api_key"}},
-		})
-		require.NoError(t, err, "create the test workload %s", workload)
+		createTestWorkloadWithAPIKey(t, conjur, Workload{Branch: branch, Name: workload})
 	}
 	createTestSafe(t, conjur, name)
 
@@ -92,7 +87,7 @@ func createTestSafe(t *testing.T, conjur *ClientV2, name string) {
 		http.MethodPost,
 		makeRouterURL(conjur.config.ApplianceURL, "safes").String(),
 		map[string]string{"type": "managed", "name": name},
-		v2APIHeaderBeta,
+		v2APIHeader,
 	)
 	require.NoError(t, err)
 	_, err = submitAndReadData(conjur, req)
@@ -104,7 +99,7 @@ func deleteTestSafe(t *testing.T, conjur *ClientV2, name string) {
 	req, err := newV2Request(
 		http.MethodDelete,
 		makeRouterURL(conjur.config.ApplianceURL, "safes", "managed", name).String(),
-		v2APIHeaderBeta,
+		v2APIHeader,
 	)
 	require.NoError(t, err)
 	assertDeletedOrMissing(t, submitAndEmpty(conjur, req), "delete the test safe managed/%s", name)
