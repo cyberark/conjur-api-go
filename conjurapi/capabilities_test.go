@@ -235,6 +235,16 @@ func TestSubmitRequest_UnreleasedV2(t *testing.T) {
 		}
 	})
 
+	t.Run("V2 batch retrieval is released: sent on SaaS without the override", func(t *testing.T) {
+		m := newCapabilityMockServer(t, EnvironmentSaaS, "")
+
+		_, err := m.client.BatchRetrieveSecrets([]string{"data/apps/db"})
+		require.NoError(t, err)
+		_, err = m.client.BatchRetrieveSecretsSafe([]string{"data/apps/db"})
+		require.NoError(t, err)
+		assert.Equal(t, int32(2), m.apiHits.Load())
+	})
+
 	t.Run("override sends the request", func(t *testing.T) {
 		t.Setenv(contract.UnreleasedOverrideEnvVar, "true")
 		m := newCapabilityMockServer(t, EnvironmentSaaS, "")

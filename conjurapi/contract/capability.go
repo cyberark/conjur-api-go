@@ -125,7 +125,7 @@ var capabilityTable = map[Capability]capabilityEntry{
 	CapabilityPermissionsV2:          {SaaSPolicy: SaaSOnly, Unreleased: true},
 	CapabilityIssuerV2:               {SaaSPolicy: SaaSOnly, Unreleased: true},
 	CapabilityStaticSecretV2:         {SaaSPolicy: SaaSOnly, Unreleased: true},
-	CapabilityBatchRetrieveSecretsV2: {SaaSPolicy: SaaSOnly, Unreleased: true},
+	CapabilityBatchRetrieveSecretsV2: {SaaSPolicy: SaaSOnly},
 	CapabilitySafesV2:                {SaaSPolicy: SaaSOnly, Unreleased: true},
 	// Self-hosted has no branch annotation route; the path would match delete-branch.
 	CapabilityBranchAnnotationsV2: {SaaSPolicy: SaaSOnly, Unreleased: true},

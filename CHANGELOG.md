@@ -10,7 +10,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - Nothing should go in this section, please add to the latest unreleased version
   (and update the corresponding date), or add a new version.
 
-## [0.21.0] - 2026-11-30
+## [0.21.0] - 2026-12-02
 
 ### Added
 - `ClientV2.AddAuthnDescriptor`, `GetAuthnDescriptor` and
@@ -51,6 +51,12 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
   without one has no version until a value is set.
 
 ### Fixed
+- V2 batch secret retrieval (`BatchRetrieveSecrets`, `BatchRetrieveSecretsSafe`,
+  `POST /secrets/values`) works again on SaaS without
+  `CONJUR_ENABLE_UNRELEASED_V2`. A regression in 0.20.0 refused it as
+  unreleased, so clients that pick V2 by capability, such as the Secrets
+  Provider for Kubernetes, fell back to v1 without an error. It stays SaaS
+  only; the other V2 APIs are still unreleased. (CNJR-16443)
 - `CertificateIssue` and `CertificateSign` escape the issuer name as one path
   segment and refuse empty, `.` and `..`, so a name can't reach another route.
 
