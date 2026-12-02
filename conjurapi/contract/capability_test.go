@@ -242,8 +242,7 @@ func TestUnreleased(t *testing.T) {
 	unreleased := []Capability{
 		CapabilityAuthenticatorsV2, CapabilityBranchesV2, CapabilityGroupsV2,
 		CapabilityWorkloadV2, CapabilityPermissionsV2, CapabilityIssuerV2,
-		CapabilityStaticSecretV2, CapabilityBatchRetrieveSecretsV2,
-		CapabilitySafesV2, CapabilityBranchAnnotationsV2,
+		CapabilityStaticSecretV2, CapabilitySafesV2, CapabilityBranchAnnotationsV2,
 	}
 
 	t.Run("refused on both platforms without a version lookup", func(t *testing.T) {
@@ -279,5 +278,16 @@ func TestUnreleased(t *testing.T) {
 	t.Run("SWA is not gated", func(t *testing.T) {
 		t.Setenv(UnreleasedOverrideEnvVar, "")
 		assert.NoError(t, CheckCapability(CapabilitySWAManagement, true, versionNotNeeded(t)))
+	})
+
+	t.Run("V2 batch retrieval is released: SaaS only, without the override", func(t *testing.T) {
+		t.Setenv(UnreleasedOverrideEnvVar, "")
+		assert.NoError(t, CheckCapability(CapabilityBatchRetrieveSecretsV2, true, versionNotNeeded(t)))
+		assert.Equal(t, StatusSupported, Status(CapabilityBatchRetrieveSecretsV2, true, versionNotNeeded(t)))
+
+		target := requireNotSupported(t, CheckCapability(CapabilityBatchRetrieveSecretsV2, false, versionNotNeeded(t)))
+		assert.False(t, target.Unreleased)
+		assert.Equal(t, selfHostedPlatformLabel, target.Platform)
+		assert.Equal(t, StatusUnsupported, Status(CapabilityBatchRetrieveSecretsV2, false, versionNotNeeded(t)))
 	})
 }
