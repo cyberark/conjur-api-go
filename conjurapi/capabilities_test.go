@@ -215,43 +215,54 @@ func TestSWA_Capability(t *testing.T) {
 	assert.Equal(t, int32(0), m.infoHits.Load())
 }
 
-func TestSubmitRequest_UnreleasedV2(t *testing.T) {
+func TestSubmitRequest_ReleasedV2(t *testing.T) {
 	t.Setenv(contract.UnreleasedOverrideEnvVar, "")
 
-	t.Run("refused on SaaS and self-hosted before sending", func(t *testing.T) {
-		for _, env := range []EnvironmentType{EnvironmentSaaS, EnvironmentSH} {
-			m := newCapabilityMockServer(t, env, "1.29.0")
-
-			_, err := m.client.ReadBranch("data/apps")
+	t.Run("every V2 API is sent on SaaS without the override", func(t *testing.T) {
+		m := newCapabilityMockServer(t, EnvironmentSaaS, "")
+		calls := map[string]func() error{
+			"authenticators": func() error { _, err := m.client.GetAuthenticator("jwt", "svc"); return err },
+			"branches":       func() error { _, err := m.client.ReadBranch("data/apps"); return err },
+			"groups":         func() error { _, err := m.client.ReadGroup("data/apps/devs"); return err },
+			"workloads":      func() error { _, err := m.client.GetWorkload("data/apps/app"); return err },
+			"permissions": func() error {
+				_, err := m.client.ListPermissions(PermissionTarget{Kind: PermissionKindBranch, Identifier: "data/apps"}, nil)
+				return err
+			},
+			"annotations": func() error {
+				_, err := m.client.ListAnnotations(AnnotationKindBranch, "data/apps")
+				return err
+			},
+			"safes":          func() error { _, err := m.client.GetSafe("managed", "MySafe"); return err },
+			"static secrets": func() error { _, err := m.client.GetStaticSecretDetails("data/apps/db"); return err },
+			"batch":          func() error { _, err := m.client.BatchRetrieveSecretsSafe([]string{"data/apps/db"}); return err },
+			"issuer sign": func() error {
+				req, err := m.client.CertificateSignRequest("my-issuer", Sign{Csr: "not-a-real-csr"})
+				if err != nil {
+					return err
+				}
+				_, err = m.client.SubmitRequest(req)
+				return err
+			},
+			"SetAuthenticatorEnabled": func() error { return m.client.SetAuthenticatorEnabled("authn-jwt/svc", true) },
+		}
+		for name, call := range calls {
+			before := m.apiHits.Load()
 			var target *contract.FeatureNotSupportedError
-			require.ErrorAs(t, err, &target)
-			assert.True(t, target.Unreleased)
-
-			_, err = m.client.GetAuthenticator("jwt", "svc")
-			require.ErrorAs(t, err, &target)
-			assert.True(t, target.Unreleased)
-
-			assert.Equal(t, int32(0), m.apiHits.Load(), "a refused request must never reach the server")
+			assert.False(t, errors.As(call(), &target), "%s must not be refused client-side", name)
+			assert.Equal(t, before+1, m.apiHits.Load(), "%s must reach the server", name)
 		}
 	})
 
-	t.Run("V2 batch retrieval is released: sent on SaaS without the override", func(t *testing.T) {
-		m := newCapabilityMockServer(t, EnvironmentSaaS, "")
+	t.Run("SaaS-only V2 APIs are still refused on Self-Hosted before sending", func(t *testing.T) {
+		m := newCapabilityMockServer(t, EnvironmentSH, "1.29.0")
 
-		_, err := m.client.BatchRetrieveSecrets([]string{"data/apps/db"})
-		require.NoError(t, err)
-		_, err = m.client.BatchRetrieveSecretsSafe([]string{"data/apps/db"})
-		require.NoError(t, err)
-		assert.Equal(t, int32(2), m.apiHits.Load())
-	})
-
-	t.Run("override sends the request", func(t *testing.T) {
-		t.Setenv(contract.UnreleasedOverrideEnvVar, "true")
-		m := newCapabilityMockServer(t, EnvironmentSaaS, "")
-
-		_, err := m.client.ReadBranch("data/apps")
-		require.NoError(t, err)
-		assert.Equal(t, int32(1), m.apiHits.Load())
+		_, err := m.client.GetWorkload("data/apps/app")
+		var target *contract.FeatureNotSupportedError
+		require.ErrorAs(t, err, &target)
+		assert.False(t, target.Unreleased)
+		assert.NotEmpty(t, target.Platform)
+		assert.Equal(t, int32(0), m.apiHits.Load(), "a refused request must never reach the server")
 	})
 
 	t.Run("SWA is not gated", func(t *testing.T) {
