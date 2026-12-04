@@ -239,15 +239,61 @@ func TestVersionAtLeast(t *testing.T) {
 }
 
 func TestUnreleased(t *testing.T) {
-	unreleased := []Capability{
-		CapabilityAuthenticatorsV2, CapabilityBranchesV2, CapabilityGroupsV2,
-		CapabilityWorkloadV2, CapabilityPermissionsV2, CapabilityIssuerV2,
-		CapabilityStaticSecretV2, CapabilitySafesV2, CapabilityBranchAnnotationsV2,
+	// No shipped capability is unreleased, so the mechanism is tested on a
+	// registered one, as a future V2 API would be flagged.
+	newSaaSOnly := func(t *testing.T) Capability {
+		return withTestCapability(t, "Gadget API", capabilityEntry{SaaSPolicy: SaaSOnly, Unreleased: true})
+	}
+	newVersioned := func(t *testing.T) Capability {
+		return withTestCapability(t, "Gizmo API", capabilityEntry{
+			SaaSPolicy: SaaSAlwaysSupported,
+			Ranges:     []capabilityRange{{fromVersion: V2MinVersion}},
+			Unreleased: true,
+		})
 	}
 
-	t.Run("refused on both platforms without a version lookup", func(t *testing.T) {
+	t.Run("every shipped V2 API is released", func(t *testing.T) {
 		t.Setenv(UnreleasedOverrideEnvVar, "")
-		for _, cap := range unreleased {
+		for cap, entry := range capabilityTable {
+			assert.False(t, entry.Unreleased, "%s", cap)
+		}
+		for _, cap := range []Capability{
+			CapabilityAuthenticatorsV2, CapabilityBranchesV2, CapabilityGroupsV2,
+			CapabilityWorkloadV2, CapabilityPermissionsV2, CapabilityIssuerV2,
+			CapabilityStaticSecretV2, CapabilityBatchRetrieveSecretsV2,
+			CapabilitySafesV2, CapabilityBranchAnnotationsV2,
+		} {
+			assert.NoError(t, CheckCapability(cap, true, knownVersion(V2MinVersion)), "%s on SaaS", cap)
+			assert.Equal(t, StatusSupported, Status(cap, true, knownVersion(V2MinVersion)), "%s on SaaS", cap)
+		}
+	})
+
+	t.Run("released SaaS-only APIs still refuse Self-Hosted", func(t *testing.T) {
+		t.Setenv(UnreleasedOverrideEnvVar, "")
+		for _, cap := range []Capability{
+			CapabilityWorkloadV2, CapabilityPermissionsV2, CapabilityIssuerV2,
+			CapabilityStaticSecretV2, CapabilityBatchRetrieveSecretsV2,
+			CapabilitySafesV2, CapabilityBranchAnnotationsV2,
+		} {
+			target := requireNotSupported(t, CheckCapability(cap, false, versionNotNeeded(t)))
+			assert.False(t, target.Unreleased, "%s", cap)
+			assert.Equal(t, selfHostedPlatformLabel, target.Platform, "%s", cap)
+		}
+	})
+
+	t.Run("released versioned APIs still need Self-Hosted 1.29.0", func(t *testing.T) {
+		t.Setenv(UnreleasedOverrideEnvVar, "")
+		for _, cap := range []Capability{CapabilityAuthenticatorsV2, CapabilityBranchesV2, CapabilityGroupsV2} {
+			assert.NoError(t, CheckCapability(cap, false, knownVersion(V2MinVersion)), "%s", cap)
+			target := requireNotSupported(t, CheckCapability(cap, false, knownVersion("1.28.0")))
+			assert.False(t, target.Unreleased, "%s", cap)
+			assert.Equal(t, V2MinVersion, target.MinVersion, "%s", cap)
+		}
+	})
+
+	t.Run("an unreleased capability is refused on both platforms without a version lookup", func(t *testing.T) {
+		t.Setenv(UnreleasedOverrideEnvVar, "")
+		for _, cap := range []Capability{newSaaSOnly(t), newVersioned(t)} {
 			for _, isSaaS := range []bool{true, false} {
 				target := requireNotSupported(t, CheckCapability(cap, isSaaS, versionNotNeeded(t)))
 				assert.True(t, target.Unreleased, "%s, SaaS=%v", cap, isSaaS)
@@ -258,36 +304,26 @@ func TestUnreleased(t *testing.T) {
 
 	t.Run("message", func(t *testing.T) {
 		t.Setenv(UnreleasedOverrideEnvVar, "")
-		err := CheckCapability(CapabilityBranchesV2, true, versionNotNeeded(t))
-		assert.EqualError(t, err, "Branch API is not yet available in this SDK release (set CONJUR_ENABLE_UNRELEASED_V2=true to enable)")
+		err := CheckCapability(newSaaSOnly(t), true, versionNotNeeded(t))
+		assert.EqualError(t, err, "Gadget API is not yet available in this SDK release (set CONJUR_ENABLE_UNRELEASED_V2=true to enable)")
 	})
 
 	t.Run("override re-enables, case-insensitively", func(t *testing.T) {
+		saasOnly, versioned := newSaaSOnly(t), newVersioned(t)
 		for _, v := range []string{"true", "TRUE"} {
 			t.Setenv(UnreleasedOverrideEnvVar, v)
-			assert.NoError(t, CheckCapability(CapabilityBranchesV2, false, knownVersion("1.29.0")))
-			assert.NoError(t, CheckCapability(CapabilityWorkloadV2, true, versionNotNeeded(t)))
+			assert.NoError(t, CheckCapability(versioned, false, knownVersion(V2MinVersion)))
+			assert.NoError(t, CheckCapability(saasOnly, true, versionNotNeeded(t)))
 		}
 	})
 
 	t.Run("other values don't enable", func(t *testing.T) {
 		t.Setenv(UnreleasedOverrideEnvVar, "1")
-		requireNotSupported(t, CheckCapability(CapabilityWorkloadV2, true, versionNotNeeded(t)))
+		requireNotSupported(t, CheckCapability(newSaaSOnly(t), true, versionNotNeeded(t)))
 	})
 
 	t.Run("SWA is not gated", func(t *testing.T) {
 		t.Setenv(UnreleasedOverrideEnvVar, "")
 		assert.NoError(t, CheckCapability(CapabilitySWAManagement, true, versionNotNeeded(t)))
-	})
-
-	t.Run("V2 batch retrieval is released: SaaS only, without the override", func(t *testing.T) {
-		t.Setenv(UnreleasedOverrideEnvVar, "")
-		assert.NoError(t, CheckCapability(CapabilityBatchRetrieveSecretsV2, true, versionNotNeeded(t)))
-		assert.Equal(t, StatusSupported, Status(CapabilityBatchRetrieveSecretsV2, true, versionNotNeeded(t)))
-
-		target := requireNotSupported(t, CheckCapability(CapabilityBatchRetrieveSecretsV2, false, versionNotNeeded(t)))
-		assert.False(t, target.Unreleased)
-		assert.Equal(t, selfHostedPlatformLabel, target.Platform)
-		assert.Equal(t, StatusUnsupported, Status(CapabilityBatchRetrieveSecretsV2, false, versionNotNeeded(t)))
 	})
 }

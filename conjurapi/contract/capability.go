@@ -88,7 +88,6 @@ var capabilityTable = map[Capability]capabilityEntry{
 	CapabilityAuthenticatorsV2: {
 		SaaSPolicy: SaaSAlwaysSupported,
 		Ranges:     []capabilityRange{{fromVersion: V2MinVersion}},
-		Unreleased: true,
 	},
 	CapabilityLdapMappings: {
 		SaaSPolicy: SaaSUnsupported,
@@ -97,12 +96,10 @@ var capabilityTable = map[Capability]capabilityEntry{
 	CapabilityBranchesV2: {
 		SaaSPolicy: SaaSAlwaysSupported,
 		Ranges:     []capabilityRange{{fromVersion: V2MinVersion}},
-		Unreleased: true,
 	},
 	CapabilityGroupsV2: {
 		SaaSPolicy: SaaSAlwaysSupported,
 		Ranges:     []capabilityRange{{fromVersion: V2MinVersion}},
-		Unreleased: true,
 	},
 	CapabilityPolicyDryRun: {
 		SaaSPolicy: SaaSUnsupported,
@@ -121,14 +118,14 @@ var capabilityTable = map[Capability]capabilityEntry{
 	},
 	// SaaS-only APIs, with no self-hosted version to gate on.
 	CapabilitySWAManagement:          {SaaSPolicy: SaaSOnly},
-	CapabilityWorkloadV2:             {SaaSPolicy: SaaSOnly, Unreleased: true},
-	CapabilityPermissionsV2:          {SaaSPolicy: SaaSOnly, Unreleased: true},
-	CapabilityIssuerV2:               {SaaSPolicy: SaaSOnly, Unreleased: true},
-	CapabilityStaticSecretV2:         {SaaSPolicy: SaaSOnly, Unreleased: true},
+	CapabilityWorkloadV2:             {SaaSPolicy: SaaSOnly},
+	CapabilityPermissionsV2:          {SaaSPolicy: SaaSOnly},
+	CapabilityIssuerV2:               {SaaSPolicy: SaaSOnly},
+	CapabilityStaticSecretV2:         {SaaSPolicy: SaaSOnly},
 	CapabilityBatchRetrieveSecretsV2: {SaaSPolicy: SaaSOnly},
-	CapabilitySafesV2:                {SaaSPolicy: SaaSOnly, Unreleased: true},
+	CapabilitySafesV2:                {SaaSPolicy: SaaSOnly},
 	// Self-hosted has no branch annotation route; the path would match delete-branch.
-	CapabilityBranchAnnotationsV2: {SaaSPolicy: SaaSOnly, Unreleased: true},
+	CapabilityBranchAnnotationsV2: {SaaSPolicy: SaaSOnly},
 }
 
 // unreleasedError refuses an Unreleased cap unless the override is set.

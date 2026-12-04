@@ -111,7 +111,7 @@ Connecting to Idira Secrets Manager requires two steps:
 
 ### Unreleased V2 APIs
 
-The V2 APIs that aren't released yet (authenticators, branches, groups, workloads, permissions, safes, static secrets and issuer issue/sign) return a `FeatureNotSupportedError` without sending a request. Logging in (authentication) and SWA aren't affected. The Authenticators API is affected, and so is `SetAuthenticatorEnabled` on SaaS. To use them anyway, set the `CONJUR_ENABLE_UNRELEASED_V2` environment variable to `true`.
+Every V2 API in this SDK is released. A V2 API added before its release can be marked unreleased in the capability registry: it then returns a `FeatureNotSupportedError` without sending a request, unless the `CONJUR_ENABLE_UNRELEASED_V2` environment variable is set to `true`.
 
 ### Credential Storage
 

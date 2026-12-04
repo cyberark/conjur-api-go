@@ -10,6 +10,19 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - Nothing should go in this section, please add to the latest unreleased version
   (and update the corresponding date), or add a new version.
 
+## [0.22.0] - 2026-12-04
+
+### Changed
+- All V2 APIs are released, so they work without
+  `CONJUR_ENABLE_UNRELEASED_V2`: authenticators, branches, groups and group
+  membership, annotations, workloads, permissions, safes and safe secrets,
+  static secrets, and issuer issue/sign. `SetAuthenticatorEnabled` on SaaS
+  works again, as it uses the V2 authenticators API. This reverts the
+  refusal added in 0.20.0; the platform and version checks are unchanged, so
+  the SaaS-only APIs are still refused on Self-Hosted and the others need
+  Self-Hosted 1.29.0 or later. `CONJUR_ENABLE_UNRELEASED_V2` is kept for V2
+  APIs added before their release. (CNJR-15913)
+
 ## [0.21.0] - 2026-12-02
 
 ### Added
