@@ -4,7 +4,7 @@ go 1.26.10
 
 require (
 	github.com/cyberark/conjur-api-go v0.0.0
-	github.com/labstack/echo/v4 v4.16.0
+	github.com/labstack/echo/v4 v4.16.6
 	github.com/oapi-codegen/runtime v1.9.0
 	github.com/stretchr/testify v1.12.1
 )
