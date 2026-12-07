@@ -10,7 +10,13 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - Nothing should go in this section, please add to the latest unreleased version
   (and update the corresponding date), or add a new version.
 
-## [0.22.1] - 2026-12-04
+## [0.23.0] - 2026-12-07
+
+### Added
+- `ClientV2.ReplaceStaticSecret` replaces a static secret (`PUT /secrets/static/<id>`): its
+  value, MIME type and annotations. It is a replace, so annotations and a MIME type that
+  aren't sent are removed. An empty value isn't sent (the server ignores it), and a value
+  that isn't valid UTF-8 is refused, since JSON would corrupt it. (CNJR-16443)
 
 ### Security
 - Upgraded `github.com/labstack/echo/v4` to v4.16.6 (from v4.16.0) in the

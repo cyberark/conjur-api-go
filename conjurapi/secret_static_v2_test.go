@@ -1,6 +1,7 @@
 package conjurapi
 
 import (
+	"io"
 	"net/http"
 	"testing"
 
@@ -218,4 +219,50 @@ func TestClientV2_GetStaticSecretPermissions(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestClientV2_ReplaceStaticSecretRequest(t *testing.T) {
+	config := GetConfigForTest("localhost")
+	client, err := NewClientFromJwt(config)
+	require.NoError(t, err)
+
+	t.Run("PUT with the value, annotations and MIME type", func(t *testing.T) {
+		request, err := client.V2().ReplaceStaticSecretRequest("data/app/db", StaticSecretReplacement{
+			Value:       "s3cret",
+			MimeType:    "text/plain",
+			Annotations: map[string]string{"team": "qa"},
+		})
+		require.NoError(t, err)
+
+		assert.Equal(t, http.MethodPut, request.Method)
+		assert.Equal(t, "localhost/secrets/static/data/app/db", request.URL.Path)
+		assert.Equal(t, v2APIHeader, request.Header.Get(v2APIOutgoingHeaderID))
+		assert.Equal(t, "application/json", request.Header.Get("Content-Type"))
+		body, err := io.ReadAll(request.Body)
+		require.NoError(t, err)
+		assert.JSONEq(t, `{"value":"s3cret","mime_type":"text/plain","annotations":{"team":"qa"}}`, string(body))
+	})
+
+	t.Run("nil annotations are sent as {} and an empty value is left out", func(t *testing.T) {
+		request, err := client.V2().ReplaceStaticSecretRequest("data/app/db", StaticSecretReplacement{})
+		require.NoError(t, err)
+		body, err := io.ReadAll(request.Body)
+		require.NoError(t, err)
+		assert.JSONEq(t, `{"annotations":{}}`, string(body))
+	})
+
+	t.Run("each ID segment is escaped", func(t *testing.T) {
+		request, err := client.V2().ReplaceStaticSecretRequest("data/app/a b?c", StaticSecretReplacement{Value: "v"})
+		require.NoError(t, err)
+		assert.Equal(t, "/secrets/static/data/app/a%20b%3Fc", request.URL.EscapedPath()[len("localhost"):])
+	})
+
+	t.Run("refused before sending", func(t *testing.T) {
+		for _, id := range []string{"", "data/../conjur/x", "data//x", "data/."} {
+			_, err := client.V2().ReplaceStaticSecretRequest(id, StaticSecretReplacement{Value: "v"})
+			assert.Error(t, err, id)
+		}
+		_, err := client.V2().ReplaceStaticSecretRequest("data/app/db", StaticSecretReplacement{Value: string([]byte{0xff, 0xfe})})
+		assert.EqualError(t, err, "secret value must be valid UTF-8")
+	})
 }
