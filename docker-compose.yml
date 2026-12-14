@@ -22,9 +22,6 @@ services:
       RAILS_ENV: development
       # Enable dynamic secrets for the Issuers API
       CONJUR_FEATURE_DYNAMIC_SECRETS_ENABLED: true
-      # Newer conjur:edge images hide the V2 API (branches, groups,
-      # authenticators) behind this flag, off by default.
-      CONJUR_FEATURE_APIV2_ENABLED: true
     depends_on:
       - postgres
     # Joined to 'spiffe' so Conjur can reach http://spire-oidc:8085/keys when
