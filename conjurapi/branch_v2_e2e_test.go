@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cyberark/conjur-api-go/conjurapi/contract"
 	"github.com/cyberark/conjur-api-go/conjurapi/response"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -23,7 +22,7 @@ func newTestBranches(t *testing.T, count int) (conjur *Client, parent string, ch
 	utils, err := NewTestUtils(&Config{})
 	require.NoError(t, err)
 	conjur = utils.Client()
-	SkipIfUnsupported(t, conjur, contract.CapabilityBranchesV2)
+	SkipUnlessSaaS(t, conjur)
 
 	name := fmt.Sprintf("test-sdk-branch-%d", time.Now().UnixNano())
 	_, err = conjur.V2().CreateBranch(Branch{Branch: "data", Name: name})

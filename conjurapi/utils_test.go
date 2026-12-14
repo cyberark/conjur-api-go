@@ -63,6 +63,17 @@ func SkipIfUnsupported(t *testing.T, c *Client, cap contract.Capability) {
 	}
 }
 
+// SkipUnlessSaaS skips t unless c talks to Secrets Manager SaaS. The V2 e2e
+// tests only run there: the Self-Hosted test server (cyberark/conjur:edge)
+// doesn't reliably serve the V2 routes, so a version check isn't enough.
+// TODO: run these against edge and Self-Hosted too (see the follow-up Jira).
+func SkipUnlessSaaS(t *testing.T, c *Client) {
+	t.Helper()
+	if !c.config.IsSaaS() {
+		t.Skip("Skipping V2 e2e test: runs on Secrets Manager SaaS only")
+	}
+}
+
 type TestUtils interface {
 	Client() *Client
 	Setup(policy string) (map[string]string, error)

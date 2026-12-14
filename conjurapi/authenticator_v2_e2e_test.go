@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cyberark/conjur-api-go/conjurapi/contract"
 	"github.com/cyberark/conjur-api-go/conjurapi/response"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -37,7 +36,7 @@ func newTestAuthenticators(t *testing.T, count int) (*Client, []string) {
 	t.Helper()
 	utils, err := NewTestUtils(&Config{})
 	require.NoError(t, err)
-	SkipIfUnsupported(t, utils.Client(), contract.CapabilityAuthenticatorsV2)
+	SkipUnlessSaaS(t, utils.Client())
 
 	// Secrets Manager SaaS already has the conjur/authn-jwt branch, and Setup
 	// would also empty data/test, which these tests don't use.
