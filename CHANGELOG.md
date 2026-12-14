@@ -10,6 +10,14 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - Nothing should go in this section, please add to the latest unreleased version
   (and update the corresponding date), or add a new version.
 
+## [0.23.1] - 2026-12-14
+
+### Changed
+- `ClientV2.BatchRetrieveSecrets` and `BatchRetrieveSecretsSafe` (and their
+  `...Request` builders) send the beta V2 `Accept` header
+  (`application/x.secretsmgr.v2beta+json`) again, as a client of the batch
+  endpoints does not work without it. All other V2 calls keep the stable header.
+
 ## [0.23.0] - 2026-12-07
 
 ### Added
