@@ -182,7 +182,7 @@ func TestClientV2_BatchRetrieveSecretsRequest(t *testing.T) {
 			}
 			require.NoError(t, err)
 			require.NotNil(t, req)
-			assert.Equal(t, v2APIHeader, req.Header.Get(v2APIOutgoingHeaderID))
+			assert.Equal(t, v2APIHeaderBeta, req.Header.Get(v2APIOutgoingHeaderID))
 			assert.Equal(t, "application/json", req.Header.Get("Content-Type"))
 			assert.Equal(t, "localhost/secrets/account/values", req.URL.Path)
 			assert.Equal(t, http.MethodPost, req.Method)
@@ -454,7 +454,7 @@ func TestClientV2_BatchRetrieveSecretsRequest_EncodeValues(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, http.MethodPost, req.Method)
 		assert.Equal(t, "localhost/secrets/account/values", req.URL.Path)
-		assert.Equal(t, v2APIHeader, req.Header.Get(v2APIOutgoingHeaderID))
+		assert.Equal(t, v2APIHeaderBeta, req.Header.Get(v2APIOutgoingHeaderID))
 		body := readBody(t, req)
 		assert.Equal(t, "base64", body["encode_values"])
 		assert.Equal(t, []any{"data/test/secret1"}, body["ids"])
