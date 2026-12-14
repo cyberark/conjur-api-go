@@ -339,11 +339,11 @@ func TestClientV2_Permissions_PrivilegesPerKind(t *testing.T) {
 			requireNotAllowed := func(err error, privilege, op string) {
 				t.Helper()
 				conjurErr := requirePermissionStatus(t, err, http.StatusUnprocessableEntity, "%s %s", op, privilege)
+				// The service names the refused privilege but no longer lists the
+				// allowed ones. The allowed set is checked by the grant above and
+				// the final list.
 				msg := conjurErr.Details.Message
-				assert.Contains(t, msg, "Privilege '"+privilege+"' is not allowed", op)
-				_, list, found := strings.Cut(msg, "Allowed privileges are: ")
-				require.True(t, found, "the message lists the allowed privileges: %s", msg)
-				assert.ElementsMatch(t, allowed[kind], strings.Split(strings.TrimSuffix(list, "."), ", "), op)
+				assert.Contains(t, msg, "Privilege "+privilege+" isn't valid", op)
 			}
 			for _, privilege := range known {
 				if contains(allowed[kind], privilege) {

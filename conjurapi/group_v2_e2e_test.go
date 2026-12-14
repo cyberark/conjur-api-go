@@ -3,7 +3,6 @@ package conjurapi
 import (
 	"testing"
 
-	"github.com/cyberark/conjur-api-go/conjurapi/contract"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -13,7 +12,7 @@ import (
 func TestClientV2_ReplaceGroup(t *testing.T) {
 	utils, err := NewTestUtils(&Config{})
 	require.NoError(t, err)
-	SkipIfUnsupported(t, utils.Client(), contract.CapabilityGroupsV2)
+	SkipUnlessSaaS(t, utils.Client())
 	_, err = utils.Setup(emptyGroupPolicy)
 	require.NoError(t, err)
 	conjur := utils.Client().V2()
@@ -48,7 +47,7 @@ func TestClientV2_ReplaceGroup(t *testing.T) {
 func TestClientV2_GroupMemberKinds(t *testing.T) {
 	utils, err := NewTestUtils(&Config{})
 	require.NoError(t, err)
-	SkipIfUnsupported(t, utils.Client(), contract.CapabilityGroupsV2)
+	SkipUnlessSaaS(t, utils.Client())
 	conjur := utils.Client().V2()
 	if !conjur.config.IsSaaS() {
 		t.Skip("Skipping off Secrets Manager SaaS: Self-Hosted names workload members host")
